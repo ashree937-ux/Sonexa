@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Leaderboard</title>
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+  <div class="wrap-wide">
+    <header>
+      <div>
+        <h1>Standings</h1>
+        <p class="muted">Submit URL: <span id="hostUrl" class="mono" style="color:#fff;">http://localhost:8000</span></p>
+      </div>
+      <div style="display:flex; gap:12px; align-items:center;">
+        <button class="btn-outline" onclick="toggleSetup()">Reference Setup</button>
+        <a href="/" target="_blank">Submit Page</a>
+      </div>
+    </header>
+
+    <div id="setupPanel" class="panel" style="display:none;">
+      <h2>Change Reference Audio</h2>
+      <form id="refForm" style="display:flex; gap:12px; align-items:flex-end; flex-wrap:wrap;">
+        <div style="flex:1; min-width:240px;">
+          <label>Upload Suno Reference Track (.mp3 or .wav)</label>
+          <input type="file" name="reference_file" accept="audio/*" required />
+        </div>
+        <button type="submit" id="refBtn">Set Reference & Reset Board</button>
+        <button type="button" class="btn-outline" id="clearBtn">Clear Team Scores Only</button>
+      </form>
+    </div>
+
+    <div class="panel" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:16px;">
+      <div>
+        <div class="muted" style="font-size:11px; text-transform:uppercase; letter-spacing:0.06em;">Reference Track</div>
+        <div style="display:flex; align-items:baseline; gap:12px; margin-top:4px;">
+          <span id="refTitle" style="font-size:16px; font-weight:600;">target.wav</span>
+          <span id="refSpecs" class="mono muted" style="font-size:12px;"></span>
+        </div>
+      </div>
+      <audio id="refPlayer" controls></audio>
+    </div>
+
+    <div class="panel">
+      <h2>Teams Evaluated (<span id="subCount" class="mono">0</span> / 10)</h2>
+      <table>
+        <thead>
+          <tr>
+            <th style="width:60px;">Rank</th>
+            <th>Team</th>
+            <th>Track & Detected Specs</th>
+            <th>Category</th>
+            <th>Pitch</th>
+            <th>Rhythm</th>
+            <th>Timbre</th>
+            <th>Total</th>
+            <th>Playback</th>
+          </tr>
+        </thead>
+        <tbody id="tableBody">
+          <tr><td colspan="9" class="muted" style="text-align:center; padding:24px;">No tracks submitted yet.</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <script>
+    let currentRefUrl = '';
+
+    function toggleSetup() {
+      const el = document.getElementById('setupPanel');
+      el.style.display = el.style.display === 'none' ? 'block' : 'none';
+    }
+
+    async function refreshBoard() {
+      try {
+        const res = await fetch('/api/state');
+        const data = await res.json();
+
+        if (data.host_url) document.getElementById('hostUrl').textContent = data.host_url;
+        if (data.reference) {
+          document.getElementById('refTitle').textContent = data.reference.title;
+          document.getElementById('refSpecs').textContent = `${data.reference.key} | ${data.reference.bpm} BPM`;
+          if (currentRefUrl !== data.reference.url) {
+            currentRefUrl = data.reference.url;
+            document.getElementById('refPlayer').src = currentRefUrl;
+          }
+        }
+
+        const list = data.leaderboard || [];
+        document.getElementById('subCount').textContent = list.length;
+        const tbody = document.getElementById('tableBody');
+
+        const isPlaying = Array.from(tbody.querySelectorAll('audio')).some(a => !a.paused);
+        if (isPlaying && tbody.children.length === list.length) return;
+
+        if (list.length === 0) {
+          tbody.innerHTML = '<tr><td colspan="9" class="muted" style="text-align:center; padding:24px;">No tracks submitted yet.</td></tr>';
+          return;
+        }
+
+        tbody.innerHTML = list.map((item, i) => {
+          const rank = String(i + 1).padStart(2, '0');
+          const s = item.scores;
+          const m = item.measured || { key: '-', bpm: '-' };
+          return `
+            <tr class="${i === 0 ? 'top-rank' : ''}">
+              <td class="mono" style="font-weight:700;">${rank}</td>
+              <td style="font-weight:600;">${item.team_name}</td>
+              <td>
+                <div>${item.song_title}</div>
+                <div class="mono muted" style="font-size:11px;">${m.key} | ${m.bpm} BPM</div>
+              </td>
+              <td><span class="tag">${item.category}</span></td>
+              <td class="mono">${s.pitch}%</td>
+              <td class="mono">${s.rhythm}%</td>
+              <td class="mono">${s.timbre}%</td>
+              <td class="mono" style="font-size:16px; font-weight:700;">${s.total}</td>
+              <td><audio controls preload="none" src="${item.file_url}"></audio></td>
+            </tr>
+          `;
+        }).join('');
+      } catch (e) {
+        console.error(e);
+      }
+    }
+
+    refreshBoard();
+    setInterval(refreshBoard, 2000);
+
+    document.getElementById('refForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const btn = document.getElementById('refBtn');
+      btn.disabled = true;
+      btn.textContent = 'Analyzing Reference...';
+      try {
+        const formData = new FormData(e.target);
+        const res = await fetch('/api/set-reference', { method: 'POST', body: formData });
+        if (res.ok) {
+          toggleSetup();
+          e.target.reset();
+          refreshBoard();
+        } else {
+          const err = await res.json();
+          alert(err.detail || 'Failed to update reference');
+        }
+      } finally {
+        btn.disabled = false;
+        btn.textContent = 'Set Reference & Reset Board';
+      }
+    });
+
+    document.getElementById('clearBtn').addEventListener('click', async () => {
+      if (!confirm('Clear all current team scores?')) return;
+      await fetch('/api/clear', { method: 'POST' });
+      refreshBoard();
+    });
+  </script>
+</body>
+</html>

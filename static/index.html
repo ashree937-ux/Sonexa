@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Submit Track</title>
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+  <div class="wrap-narrow">
+    <header>
+      <div>
+        <h1>Audio Comparison Lab</h1>
+        <p class="muted">Upload your team's track to evaluate against the reference</p>
+      </div>
+      <a href="/dashboard.html" target="_blank">Leaderboard</a>
+    </header>
+
+    <div class="panel">
+      <div style="display:flex; justify-content:space-between; align-items:baseline; margin-bottom:12px;">
+        <h2 style="margin-bottom:0;">Reference Track</h2>
+        <span id="refMeta" class="mono muted" style="font-size:12px;"></span>
+      </div>
+      <audio id="refAudio" controls style="max-width: 100%;" >
+        <source src="r.mp3">
+      </audio>
+    </div>
+
+    <div class="panel">
+      <h2>Team Submission</h2>
+      <form id="uploadForm">
+        <label>Team</label>
+        <select name="team_name" required>
+          <option value="Team 01">Team 01</option>
+          <option value="Team 02">Team 02</option>
+          <option value="Team 03">Team 03</option>
+          <option value="Team 04">Team 04</option>
+          <option value="Team 05">Team 05</option>
+          <option value="Team 06">Team 06</option>
+          <option value="Team 07">Team 07</option>
+          <option value="Team 08">Team 08</option>
+          <option value="Team 09">Team 09</option>
+          <option value="Team 10">Team 10</option>
+        </select>
+
+        <label>Track Title</label>
+        <input type="text" name="song_title" placeholder="Enter track title" required />
+
+        <label>Audio File (.mp3, .wav, .m4a, .ogg)</label>
+        <input type="file" name="audio_file" accept="audio/*" required />
+
+        <button type="submit" id="submitBtn" style="width: 100%; margin-top: 20px;">
+          Evaluate Track
+        </button>
+      </form>
+    </div>
+
+    <div id="resultPanel" class="panel" style="display: none;"></div>
+  </div>
+
+  <script>
+    async function loadReference() {
+      const res = await fetch('/api/state');
+      const data = await res.json();
+      if (data.reference) {
+        document.getElementById('refAudio').src = data.reference.url;
+        document.getElementById('refMeta').textContent = `${data.reference.key} / ${data.reference.bpm} BPM`;
+      }
+    }
+    loadReference();
+
+    document.getElementById('uploadForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const btn = document.getElementById('submitBtn');
+      const resultPanel = document.getElementById('resultPanel');
+      btn.disabled = true;
+      btn.textContent = 'Analyzing audio...';
+
+      try {
+        const formData = new FormData(e.target);
+        const res = await fetch('/api/upload', { method: 'POST', body: formData });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || 'Upload failed');
+
+        const sub = data.submission;
+        const s = sub.scores;
+        const m = sub.measured || { key: '-', bpm: '-' };
+
+        resultPanel.style.display = 'block';
+        resultPanel.innerHTML = `
+          <div style="display:flex; justify-content:space-between; align-items:flex-start;">
+            <div>
+              <span class="tag">${sub.category}</span>
+              <div style="font-size:16px; font-weight:600; margin-top:10px;">${sub.team_name} — ${sub.song_title}</div>
+              <div class="muted mono" style="font-size:12px; margin-top:4px;">
+                Rank: #${data.rank} of ${data.total_submissions} &nbsp;|&nbsp; Detected: ${m.key}, ${m.bpm} BPM
+              </div>
+            </div>
+            <div style="text-align:right;">
+              <div class="mono" style="font-size:28px; font-weight:700;">${s.total}</div>
+              <div class="muted" style="font-size:11px; text-transform:uppercase;">Score / 100</div>
+            </div>
+          </div>
+
+          <div class="score-row">
+            <div class="stat-box">
+              <div class="stat-label">Pitch (35%)</div>
+              <div class="stat-val">${s.pitch}%</div>
+            </div>
+            <div class="stat-box">
+              <div class="stat-label">Rhythm (35%)</div>
+              <div class="stat-val">${s.rhythm}%</div>
+            </div>
+            <div class="stat-box">
+              <div class="stat-label">Timbre (30%)</div>
+              <div class="stat-val">${s.timbre}%</div>
+            </div>
+          </div>
+        `;
+      } catch (err) {
+        alert(err.message);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = 'Evaluate Track';
+      }
+    });
+  </script>
+</body>
+</html>
