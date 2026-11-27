@@ -6,6 +6,7 @@ import struct
 import socket
 import shutil
 from pathlib import Path
+from typing import Optional
 from fastapi import FastAPI, UploadFile, File, Form, HTTPException
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
@@ -58,6 +59,18 @@ def create_default_wav(target_path: Path):
         wf.writeframes(frames)
 
 
+def get_latest_reference_file() -> Path:
+    """Finds the newest audio file in data/references/ (prefers your custom .mp3/.wav over target.wav)."""
+    audio_exts = {".mp3", ".wav", ".m4a", ".ogg", ".flac"}
+    files = [f for f in REF_DIR.iterdir() if f.is_file() and f.suffix.lower() in audio_exts]
+    custom_files = [f for f in files if f.name != "target.wav"]
+    if custom_files:
+        return max(custom_files, key=lambda f: f.stat().st_mtime)
+    default_ref = REF_DIR / "target.wav"
+    create_default_wav(default_ref)
+    return default_ref
+
+
 def get_ref_features(ref_path: str) -> dict:
     if REF_CACHE["path"] != ref_path or REF_CACHE["features"] is None:
         REF_CACHE["features"] = extract_features(ref_path)
@@ -66,16 +79,15 @@ def get_ref_features(ref_path: str) -> dict:
 
 
 def read_store() -> dict:
-    default_ref = REF_DIR / "target.wav"
-    create_default_wav(default_ref)
+    latest_ref = get_latest_reference_file()
 
     if not STORE_PATH.exists():
-        feats = get_ref_features(str(default_ref))
+        feats = get_ref_features(str(latest_ref))
         initial = {
             "reference": {
-                "title": "target.wav",
-                "path": str(default_ref),
-                "url": "/references/target.wav",
+                "title": latest_ref.name,
+                "path": str(latest_ref),
+                "url": f"/references/{latest_ref.name}",
                 "key": feats["key"],
                 "bpm": feats["bpm"],
             },
@@ -83,14 +95,16 @@ def read_store() -> dict:
         }
         write_store(initial)
         return initial
+
     try:
         data = json.loads(STORE_PATH.read_text(encoding="utf-8"))
-        if "reference" not in data or not Path(data["reference"]["path"]).exists():
-            feats = get_ref_features(str(default_ref))
+        ref = data.get("reference")
+        if not ref or not Path(ref.get("path", "")).exists() or Path(ref["path"]) != latest_ref:
+            feats = get_ref_features(str(latest_ref))
             data["reference"] = {
-                "title": "target.wav",
-                "path": str(default_ref),
-                "url": "/references/target.wav",
+                "title": latest_ref.name,
+                "path": str(latest_ref),
+                "url": f"/references/{latest_ref.name}",
                 "key": feats["key"],
                 "bpm": feats["bpm"],
             }
@@ -107,12 +121,19 @@ def write_store(data: dict):
 @app.get("/api/state")
 def get_state():
     store = read_store()
+    ref = store.get("reference")
     subs = store.get("submissions", [])
     subs.sort(key=lambda x: (-x["scores"]["total_raw"], -x["scores"]["pitch"], x["timestamp"]))
 
     return {
         "host_url": f"http://{get_local_ip()}:8000",
-        "reference": store.get("reference"),
+        "reference": ref,
+        # Also include "round" key so older cached HTML pages still work seamlessly
+        "round": {
+            "id": "round_1",
+            "title": ref["title"] if ref else "Reference Track",
+            "reference_url": ref["url"] if ref else "/references/target.wav",
+        },
         "leaderboard": subs,
     }
 
@@ -145,16 +166,16 @@ def upload_song(
 
     entry = {
         "id": f"sub_{int(time.time() * 1000)}",
+        "round_id": "round_1",
         "team_name": team_name.strip(),
         "song_title": song_title.strip(),
         "file_url": f"/uploads/{filename}",
         "category": result["category"],
-        "measured": result["measured"],
+        "measured": result.get("measured", {"key": "-", "bpm": "-"}),
         "scores": result["scores"],
         "timestamp": time.time(),
     }
 
-    # Single round: replace previous submission if the same team uploads again
     store["submissions"] = [s for s in store.get("submissions", []) if s["team_name"] != entry["team_name"]]
     store["submissions"].append(entry)
     write_store(store)
@@ -170,8 +191,7 @@ def upload_song(
     }
 
 
-@app.post("/api/set-reference")
-def set_reference(reference_file: UploadFile = File(...)):
+def _handle_reference_upload(reference_file: UploadFile):
     ext = Path(reference_file.filename).suffix or ".mp3"
     filename = f"ref_{int(time.time())}{ext}"
     save_path = REF_DIR / filename
@@ -182,6 +202,7 @@ def set_reference(reference_file: UploadFile = File(...)):
     try:
         feats = get_ref_features(str(save_path))
     except Exception as e:
+        save_path.unlink(missing_ok=True)
         raise HTTPException(status_code=400, detail=f"Invalid audio file: {str(e)}")
 
     store = read_store()
@@ -189,12 +210,22 @@ def set_reference(reference_file: UploadFile = File(...)):
         "title": reference_file.filename,
         "path": str(save_path),
         "url": f"/references/{filename}",
-        "key": feats["key"],
-        "bpm": feats["bpm"],
+        "key": feats.get("key", "-"),
+        "bpm": feats.get("bpm", "-"),
     }
     store["submissions"] = []
     write_store(store)
     return {"success": True, "reference": store["reference"]}
+
+
+@app.post("/api/set-reference")
+def set_reference(reference_file: UploadFile = File(...)):
+    return _handle_reference_upload(reference_file)
+
+
+@app.post("/api/new-round")
+def new_round(reference_file: UploadFile = File(...), round_title: Optional[str] = Form(None)):
+    return _handle_reference_upload(reference_file)
 
 
 @app.post("/api/clear")
@@ -222,7 +253,6 @@ def serve_dashboard():
 app.mount("/", StaticFiles(directory=str(BASE_DIR / "static")), name="static")
 
 if __name__ == "__main__":
-    # Reset old store structure if needed and initialize
     read_store()
     ip = get_local_ip()
     print("\n------------------------------------------------------")

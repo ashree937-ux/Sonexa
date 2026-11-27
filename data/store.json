@@ -1,4 +1,11 @@
 {
   "activeRound": null,
-  "submissions": []
+  "submissions": [],
+  "reference": {
+    "title": "r.mp3",
+    "path": "/Users/arya/Desktop/song-matcher-lab/data/references/r.mp3",
+    "url": "/references/r.mp3",
+    "key": "E Major",
+    "bpm": 117.5
+  }
 }
