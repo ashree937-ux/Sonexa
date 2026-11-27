@@ -4,114 +4,41 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Submit Track</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Exo+2:wght@400;500;600;700&family=Orbitron:wght@500;600;700;800&family=Oxanium:wght@500;600;700&display=swap" />
   <link rel="stylesheet" href="/style.css" />
 </head>
 <body>
-  <div class="wrap-narrow">
+  <video class="bg-video" autoplay loop muted playsinline>
+    <source src="/bg1.mp4" type="video/mp4" />
+  </video>
+  <div class="bg-overlay"></div>
+
+  <div class="narrow">
     <header>
-      <div>
-        <h1>Audio Submissions</h1>
-      </div>
+      <div><h1>Songs Submissions</h1></div>
     </header>
 
     <div class="panel">
-      <h2>Team Submission</h2>
-      <form id="uploadForm">
-        <label>Team</label>
-        <select name="team_name" required>
-          <option value="Team 01">Team 01</option>
-          <option value="Team 02">Team 02</option>
-          <option value="Team 03">Team 03</option>
-          <option value="Team 04">Team 04</option>
-          <option value="Team 05">Team 05</option>
-          <option value="Team 06">Team 06</option>
-          <option value="Team 07">Team 07</option>
-          <option value="Team 08">Team 08</option>
-          <option value="Team 09">Team 09</option>
-          <option value="Team 10">Team 10</option>
-        </select>
+      <div class="draw-header"><h2 style="margin:0;">Scenario</h2></div>
+      <div class="draw-window"><div id="scenario" style="font-size:15px;">Loading...</div></div>
+    </div>
 
-        <label>Track Title</label>
-        <input type="text" name="song_title" placeholder="Enter track title" required />
-
-        <label>Audio File (.mp3, .wav, .m4a, .ogg)</label>
-        <input type="file" name="audio_file" accept="audio/*" required />
-
-        <button type="submit" id="submitBtn" style="width: 100%; margin-top: 20px;">
-          Evaluate Track
-        </button>
+    <div class="panel">
+      <h2>Submission</h2>
+      <form id="form">
+        <label>Team Name</label>
+        <input type="text" name="team_name" placeholder="Enter team name" required />
+        <label>Audio File (.mp3, .wav, .m4a)</label>
+        <input type="file" name="audio_file" accept=".mp3,.wav,.m4a,.ogg,.flac,.aac,audio/*" required />
+        <button type="submit" id="btn" style="width:100%; margin-top:18px;">Submit Track</button>
       </form>
     </div>
 
-    <div id="resultPanel" class="panel" style="display: none;"></div>
+    <div id="result" class="panel" style="display:none;"></div>
   </div>
 
-  <script>
-    async function loadReference() {
-      const res = await fetch('/api/state');
-      const data = await res.json();
-      if (data.reference) {
-        document.getElementById('refAudio').src = data.reference.url;
-        document.getElementById('refMeta').textContent = `${data.reference.key} / ${data.reference.bpm} BPM`;
-      }
-    }
-    loadReference();
-
-    document.getElementById('uploadForm').addEventListener('submit', async (e) => {
-      e.preventDefault();
-      const btn = document.getElementById('submitBtn');
-      const resultPanel = document.getElementById('resultPanel');
-      btn.disabled = true;
-      btn.textContent = 'Analyzing audio...';
-
-      try {
-        const formData = new FormData(e.target);
-        const res = await fetch('/api/upload', { method: 'POST', body: formData });
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.detail || 'Upload failed');
-
-        const sub = data.submission;
-        const s = sub.scores;
-        const m = sub.measured || { key: '-', bpm: '-' };
-
-        resultPanel.style.display = 'block';
-        resultPanel.innerHTML = `
-          <div style="display:flex; justify-content:space-between; align-items:flex-start;">
-            <div>
-              <span class="tag">${sub.category}</span>
-              <div style="font-size:16px; font-weight:600; margin-top:10px;">${sub.team_name} — ${sub.song_title}</div>
-              <div class="muted mono" style="font-size:12px; margin-top:4px;">
-                Rank: #${data.rank} of ${data.total_submissions} &nbsp;|&nbsp; Detected: ${m.key}, ${m.bpm} BPM
-              </div>
-            </div>
-            <div style="text-align:right;">
-              <div class="mono" style="font-size:28px; font-weight:700;">${s.total}</div>
-              <div class="muted" style="font-size:11px; text-transform:uppercase;">Score / 100</div>
-            </div>
-          </div>
-
-          <div class="score-row">
-            <div class="stat-box">
-              <div class="stat-label">Pitch (35%)</div>
-              <div class="stat-val">${s.pitch}%</div>
-            </div>
-            <div class="stat-box">
-              <div class="stat-label">Rhythm (35%)</div>
-              <div class="stat-val">${s.rhythm}%</div>
-            </div>
-            <div class="stat-box">
-              <div class="stat-label">Timbre (30%)</div>
-              <div class="stat-val">${s.timbre}%</div>
-            </div>
-          </div>
-        `;
-      } catch (err) {
-        alert(err.message);
-      } finally {
-        btn.disabled = false;
-        btn.textContent = 'Evaluate Track';
-      }
-    });
-  </script>
+  <script src="/js/index.js"></script>
 </body>
 </html>
