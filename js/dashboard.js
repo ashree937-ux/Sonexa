@@ -212,15 +212,12 @@ function renderTable() {
   const tb = document.getElementById('tbody');
   const html = playlist.length ? playlist.map((x, i) => {
     const cover = getCoverUrl(x);
-    const hasAudio = Boolean(getAudioUrl(x));
-    const isPlaying = hasAudio ? (i === curIdx && !mcAudio.paused) : (i === curIdx && embedPlayNonce > 0);
-    const btnText = hasAudio ? (isPlaying ? '❚❚ Pause' : '▶ Play') : (isPlaying ? '▶ Replay' : '▶ Play');
     const thumb = cover
       ? `<img class="lb-thumb" src="${esc(cover)}" alt="" onerror="this.style.display='none'" />`
       : `<span class="lb-thumb lb-thumb-empty"></span>`;
 
     return `
-      <tr class="${i === 0 ? 'top' : ''} ${i === curIdx ? 'active-row' : ''}">
+      <tr class="${i === 0 ? 'top' : ''} ${i === curIdx ? 'active-row' : ''}" onclick="playTeamIndex(${i})" style="cursor:pointer;">
         <td class="mono muted" style="text-align:left;">${String(i + 1).padStart(2, '0')}</td>
         <td>
           <div class="lb-song">
@@ -229,11 +226,8 @@ function renderTable() {
           </div>
         </td>
         <td class="mono" style="font-weight:700; text-align:right;">${esc(getScoreStatus(x))}</td>
-        <td style="text-align:right;">
-          <button type="button" class="spin-inline-btn" onclick="playTeamIndex(${i})">${btnText}</button>
-        </td>
       </tr>`;
-  }).join('') : '<tr><td colspan="4" class="muted" style="text-align:center; padding:24px;">Waiting for teams to submit their tracks...</td></tr>';
+  }).join('') : '<tr><td colspan="3" class="muted" style="text-align:center; padding:24px;">Waiting for teams to submit their tracks...</td></tr>';
 
   if (html !== lastTableHtml) {
     lastTableHtml = html;
