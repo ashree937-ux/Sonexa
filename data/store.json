@@ -1,4 +1,25 @@
 {
   "scenario": "Final Boss Battle: Intense fast tempo showdown in an underground arena \u2014 dark dramatic minor chords, heavy punchy percussion.",
-  "submissions": []
+  "submissions": [
+    {
+      "id": "1796296702308.mp3",
+      "path": "/Users/arya/Desktop/song-matcher-lab/data/uploads/1796296702308.mp3",
+      "team": "1",
+      "title": "Rain on the Roof",
+      "url": "",
+      "embed_url": "https://suno.com/embed/0d24e35c-8ddb-41bc-9e29-f699592e16b9",
+      "suno_url": "https://suno.com/s/ZaVs3aXaBZ0WCkfq",
+      "time": 1796296702.309032,
+      "status": "completed",
+      "category": "Weak Fit",
+      "specs": "Neo-Soul / Romantic Pop | ~110 BPM",
+      "scores": {
+        "scenario": 18.3,
+        "musicality": 43.3,
+        "production": 52.0,
+        "raw_total": 38.0,
+        "total": 38.0
+      }
+    }
+  ]
 }
