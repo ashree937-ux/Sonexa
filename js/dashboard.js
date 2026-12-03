@@ -136,13 +136,14 @@ function updatePlayer() {
       mcAudio.src = audioSrc;
       mcAudio.setAttribute('data-src', audioSrc);
     }
+    mcPlayBtn.style.display = 'inline-block';
     mcPlayBtn.textContent = mcAudio.paused ? '▶' : '❚❚';
   } else {
     mcAudio.pause();
     mcAudio.style.display = 'none';
     mcAudio.removeAttribute('src');
     mcAudio.removeAttribute('data-src');
-    mcPlayBtn.textContent = '▶';
+    mcPlayBtn.style.display = 'none';
     if (item.embed_url) {
       embedBox.style.display = 'block';
       const key = `${item.id}:${embedPlayNonce}`;
