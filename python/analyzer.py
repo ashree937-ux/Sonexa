@@ -4,30 +4,38 @@ from pathlib import Path
 PY_DIR = Path(__file__).resolve().parent
 ROOT = PY_DIR.parent
 
-for env_path in (PY_DIR / ".env", ROOT / ".env"):
-    if env_path.exists():
-        for line in env_path.read_text().splitlines():
-            line = line.strip()
-            if not line or line.startswith("#"):
-                continue
-            if "=" in line:
-                k, v = line.split("=", 1)
-                os.environ.setdefault(k.strip(), v.strip().strip('"').strip("'"))
-            elif line.startswith("AIza"):
-                os.environ.setdefault("GEMINI_API_KEY", line.strip('"').strip("'"))
+def _get_api_keys() -> list:
+    env_vals = {}
+    for env_path in (PY_DIR / ".env", ROOT / ".env"):
+        if env_path.exists():
+            for line in env_path.read_text(encoding="utf-8").splitlines():
+                line = line.strip()
+                if not line or line.startswith("#"):
+                    continue
+                if "=" in line:
+                    k, v = line.split("=", 1)
+                    env_vals[k.strip()] = v.strip().strip('"').strip("'")
+                elif line.startswith(("AIza", "AQ.")):
+                    env_vals["GEMINI_API_KEY"] = line.strip('"').strip("'")
 
-raw_keys = (
-    os.environ.get("GEMINI_API_KEY")
-    or os.environ.get("GEMINI_API_KEYS")
-    or os.environ.get("GOOGLE_API_KEY")
-    or os.environ.get("API_KEY")
-    or ""
-)
+    raw_keys = (
+        env_vals.get("GEMINI_API_KEY")
+        or env_vals.get("GEMINI_API_KEYS")
+        or env_vals.get("GOOGLE_API_KEY")
+        or env_vals.get("API_KEY")
+        or os.environ.get("GEMINI_API_KEY")
+        or os.environ.get("GEMINI_API_KEYS")
+        or os.environ.get("GOOGLE_API_KEY")
+        or os.environ.get("API_KEY")
+        or ""
+    )
+    return [
+        k.strip() for k in raw_keys.split(",")
+        if k.strip() and "your_actual" not in k and "PASTE_" not in k
+    ]
 
-GEMINI_API_KEYS = [
-    k.strip() for k in raw_keys.split(",")
-    if k.strip() and "your_actual" not in k and "PASTE_" not in k
-]
+
+GEMINI_API_KEYS = _get_api_keys()
 
 AI_CACHE_FILE = ROOT / "data" / "ai_cache.json"
 EVAL_LOCK = threading.Lock()
@@ -157,8 +165,9 @@ def _discover_backup_models(api_key: str) -> list:
 
 
 def probe_gemini_health(check_live: bool = False) -> dict:
-    info = {"keys_configured": len(GEMINI_API_KEYS), "ok": len(GEMINI_API_KEYS) > 0}
-    if not GEMINI_API_KEYS:
+    keys = _get_api_keys()
+    info = {"keys_configured": len(keys), "ok": len(keys) > 0}
+    if not keys:
         info["error"] = "No GEMINI_API_KEY configured in python/.env"
         return info
     if not check_live:
@@ -168,7 +177,7 @@ def probe_gemini_health(check_live: bool = False) -> dict:
         "contents": [{"parts": [{"text": 'Return JSON: {"ok": true}'}]}],
         "generationConfig": {"responseMimeType": "application/json", "temperature": 0.15},
     }).encode("utf-8")
-    for key_idx, api_key in enumerate(GEMINI_API_KEYS, 1):
+    for key_idx, api_key in enumerate(keys, 1):
         for model_name in CURATED_FLASH_MODELS[:4]:
             url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent?key={api_key}"
             req = urllib.request.Request(url, data=payload, headers={"Content-Type": "application/json"}, method="POST")
@@ -192,6 +201,10 @@ def _call_gemini(parts: list, skey: str, label: str) -> dict:
         },
     }).encode("utf-8")
 
+    keys = _get_api_keys()
+    if not keys:
+        raise RuntimeError("No GEMINI_API_KEY found in .env file.")
+
     last_err = "Unknown Gemini API error"
     with EVAL_LOCK:
         model_list = list(CURATED_FLASH_MODELS)
@@ -204,7 +217,7 @@ def _call_gemini(parts: list, skey: str, label: str) -> dict:
             idx += 1
             model_404 = False
 
-            for api_key in GEMINI_API_KEYS:
+            for api_key in keys:
                 if api_key in bad_keys:
                     continue
                 url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent?key={api_key}"
@@ -255,7 +268,7 @@ def _call_gemini(parts: list, skey: str, label: str) -> dict:
 
             if model_404 and idx == len(model_list) and not tried_discovery:
                 tried_discovery = True
-                probe_key = next((k for k in GEMINI_API_KEYS if k not in bad_keys), GEMINI_API_KEYS[0])
+                probe_key = next((k for k in keys if k not in bad_keys), keys[0])
                 for discovered in _discover_backup_models(probe_key):
                     if discovered not in model_list:
                         model_list.append(discovered)
@@ -264,7 +277,7 @@ def _call_gemini(parts: list, skey: str, label: str) -> dict:
 
 
 def evaluate_track(file_path: str, scenario_text: str) -> dict:
-    if not GEMINI_API_KEYS:
+    if not _get_api_keys():
         raise RuntimeError("No GEMINI_API_KEY found in .env file.")
 
     p = Path(file_path)
