@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Exo+2:wght@400;500;600;700&family=Orbitron:wght@500;600;700;800&family=Oxanium:wght@500;600;700&display=swap" />
-  <link rel="stylesheet" href="/style.css" />
+  <link rel="stylesheet" href="/style.css?v=14" />
 </head>
 <body>
   <video class="bg-video" autoplay loop muted playsinline>
@@ -21,8 +21,14 @@
     </header>
 
     <div class="panel">
-      <div class="draw-header"><h2 style="margin:0;">Scenario</h2></div>
-      <div class="draw-window"><div id="scenario" style="font-size:15px;">Loading...</div></div>
+      <div class="draw-header">
+        <h2 style="margin:0;">Scenario</h2>
+        <span id="drawStatus" class="draw-status live">LOCKED</span>
+      </div>
+
+      <div id="drawWindow" class="draw-window">
+        <div id="scenario" class="reel-text">Loading...</div>
+      </div>
     </div>
 
     <div class="panel">
@@ -30,8 +36,10 @@
       <form id="form">
         <label>Team Name</label>
         <input type="text" name="team_name" placeholder="Enter team name" required />
-        <label>Audio File (.mp3, .wav, .m4a)</label>
-        <input type="file" name="audio_file" accept=".mp3,.wav,.m4a,.ogg,.flac,.aac,audio/*" required />
+
+        <label>Suno AI Song Link</label>
+        <input type="text" name="suno_url" placeholder="https://suno.com/s/... or https://suno.com/song/..." required />
+
         <button type="submit" id="btn" style="width:100%; margin-top:18px;">Submit Track</button>
       </form>
     </div>
@@ -39,6 +47,6 @@
     <div id="result" class="panel" style="display:none;"></div>
   </div>
 
-  <script src="/js/index.js"></script>
+  <script src="/js/index.js?v=11"></script>
 </body>
 </html>

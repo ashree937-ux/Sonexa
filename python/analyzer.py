@@ -1,11 +1,37 @@
-import shutil, subprocess, tempfile
+import os, json, time, base64, hashlib, threading, urllib.request, urllib.error
 from pathlib import Path
-import numpy as np
-import librosa
 
-MAJ = np.array([6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88])
-MIN = np.array([6.33, 2.68, 3.52, 5.38, 2.60, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17])
-KEYS = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"]
+PY_DIR = Path(__file__).resolve().parent
+ROOT = PY_DIR.parent
+
+for env_path in (PY_DIR / ".env", ROOT / ".env"):
+    if env_path.exists():
+        for line in env_path.read_text().splitlines():
+            line = line.strip()
+            if not line or line.startswith("#"):
+                continue
+            if "=" in line:
+                k, v = line.split("=", 1)
+                os.environ.setdefault(k.strip(), v.strip().strip('"').strip("'"))
+            elif line.startswith("AIza"):
+                os.environ.setdefault("GEMINI_API_KEY", line.strip('"').strip("'"))
+
+raw_keys = (
+    os.environ.get("GEMINI_API_KEY")
+    or os.environ.get("GEMINI_API_KEYS")
+    or os.environ.get("GOOGLE_API_KEY")
+    or os.environ.get("API_KEY")
+    or ""
+)
+
+GEMINI_API_KEYS = [
+    k.strip() for k in raw_keys.split(",")
+    if k.strip() and "your_actual" not in k and "PASTE_" not in k
+]
+
+AI_CACHE_FILE = ROOT / "data" / "ai_cache.json"
+EVAL_LOCK = threading.Lock()
+DISCOVERED_MODELS = []
 
 SCENARIOS = [
     "School Memories: Create a nostalgic song about friendship, classroom memories, and the final days of school.",
@@ -14,224 +40,219 @@ SCENARIOS = [
     "Final Boss Battle: Intense fast tempo showdown in an underground arena — dark dramatic minor chords, heavy punchy percussion."
 ]
 
-FEATURE_CACHE = {}
-gauss = lambda val, target, tol: float(np.exp(-0.5 * (((val - target) / tol) ** 2)))
+SCENARIO_RULES = {
+    "school": (
+        "SCENARIO REQUIREMENTS (School Memories): Must evoke nostalgia, friendship, classroom/campus memories, growing up, and farewell emotion. "
+        "Expected musical style: warm acoustic guitar, piano, indie pop/folk, heartfelt vocals or nostalgic melody at a gentle-to-moderate tempo. "
+        "PENALTY RULE: If the song is dark cyberpunk, heavy metal, aggressive action/combat, or unrelated to school/friendship/nostalgia, score scenario_relevance under 6/30 and total under 35."
+    ),
+    "monsoon": (
+        "SCENARIO REQUIREMENTS (The Monsoon Mood): Must evoke rain, monsoon freshness, romance, petrichor, and emotional warmth. "
+        "Expected musical style: lush, smooth, flowing melody (acoustic guitar, piano, flute, strings, soft lo-fi/acoustic percussion, romantic vocals). "
+        "PENALTY RULE: If the song is fast aggressive rock, harsh synth/industrial, battle music, or unrelated to rain/romance/monsoon mood, score scenario_relevance under 6/30 and total under 35."
+    ),
+    "race": (
+        "SCENARIO REQUIREMENTS (Midnight Street Race): Must evoke high-speed night racing through a neon city, adrenaline, velocity, and tension. "
+        "Expected musical style: fast driving drums (120-160+ BPM), tense minor-key electric guitar riff or synthwave/electro-rock bassline, non-stop kinetic energy. "
+        "PENALTY RULE: If the song is a slow acoustic ballad, soft lullaby, gentle rain song, or low-energy track, score scenario_relevance under 6/30 and total under 35."
+    ),
+    "boss": (
+        "SCENARIO REQUIREMENTS (Final Boss Battle): Must evoke an intense, high-stakes climactic arena showdown, danger, and dramatic power. "
+        "Expected musical style: fast/intense tempo, dark dramatic minor or diminished chords, heavy punchy war drums/percussion, aggressive rock/metal/orchestral energy. "
+        "PENALTY RULE: If the song is cheerful carefree pop, soft lo-fi cafe music, or a gentle romantic acoustic song, score scenario_relevance under 6/30 and total under 35."
+    ),
+}
 
 
-def get_scenario_id(text: str) -> str:
+def get_scenario_key(text: str) -> str:
     t = text.lower()
-    if "school" in t or "memories" in t or "friendship" in t:
+    if "school" in t or "memories" in t:
         return "school"
-    if "monsoon" in t or "rain" in t or "romance" in t:
+    if "monsoon" in t or "rain" in t:
         return "monsoon"
-    if "race" in t or "street" in t or "neon" in t:
+    if "race" in t or "street" in t:
         return "race"
     return "boss"
 
 
-def load_audio(file_path: str):
-    try:
-        return librosa.load(file_path, sr=22050, mono=True)
-    except Exception as err:
-        if not shutil.which("afconvert"):
-            raise err
-        with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as tmp:
-            tmp_wav = Path(tmp.name)
+def _read_cache() -> dict:
+    if AI_CACHE_FILE.exists():
         try:
-            subprocess.run(["afconvert", "-f", "WAVE", "-d", "LEI16@22050", "-c", "1", file_path, str(tmp_wav)], check=True, capture_output=True)
-            return librosa.load(str(tmp_wav), sr=22050, mono=True)
-        finally:
-            tmp_wav.unlink(missing_ok=True)
+            return json.loads(AI_CACHE_FILE.read_text())
+        except Exception:
+            pass
+    return {}
 
 
-def extract_song_features(file_path: str) -> dict:
-    if file_path in FEATURE_CACHE:
-        return FEATURE_CACHE[file_path]
+def _write_cache(cache: dict):
+    AI_CACHE_FILE.parent.mkdir(parents=True, exist_ok=True)
+    AI_CACHE_FILE.write_text(json.dumps(cache, indent=2))
 
-    y, sr = load_audio(file_path)
-    y, _ = librosa.effects.trim(y, top_db=28)
-    if len(y) < 2048:
-        y = np.pad(y, (0, 2048 - len(y)))
-    y = librosa.util.normalize(y)
 
-    # Fast Spectrogram Harmonic-Percussive Separation (separates instruments/vocals from drums)
-    S_mag = np.abs(librosa.stft(y, n_fft=2048, hop_length=512))
-    S_harm, S_perc = librosa.decompose.hpss(S_mag, margin=2.0)
-    P_harm, P_perc, P_tot = S_harm ** 2, S_perc ** 2, S_mag ** 2
-    freqs = librosa.fft_frequencies(sr=sr, n_fft=2048)
+def _clamp(val, lo, hi) -> float:
+    return max(lo, min(hi, float(val)))
 
-    # 1. Harmonic vs. Percussive Dominance (high for Monsoon/School, lower for Race/Boss)
-    h_energy, p_energy = float(np.mean(S_harm)), float(np.mean(S_perc))
-    harm_dom = h_energy / (h_energy + p_energy + 1e-8)
-    perc_dom = 1.0 - harm_dom
 
-    # 2. Instrument Frequency Signatures
-    # Sub-bass (<180Hz), Warm Acoustic Body (220-1800Hz), Harsh Guitar/Synth Bite (2000-4800Hz), Air Shimmer (5000-9500Hz)
-    e_sub = float(np.mean(P_tot[(freqs >= 30) & (freqs < 180)]))
-    e_warm = float(np.mean(P_harm[(freqs >= 220) & (freqs < 1800)]))
-    e_bite = float(np.mean(P_tot[(freqs >= 2000) & (freqs < 4800)]))
-    e_air = float(np.mean(P_harm[(freqs >= 5000) & (freqs <= 9500)]))
-    e_sum = e_sub + e_warm + e_bite + e_air + 1e-8
+def _get_candidate_models(api_key: str) -> list:
+    global DISCOVERED_MODELS
+    if DISCOVERED_MODELS:
+        return DISCOVERED_MODELS
 
-    sub_bass = float(np.clip((e_sub / e_sum) / 0.48, 0.0, 1.0))
-    acoustic_warmth = float(np.clip((e_warm / e_sum) / 0.52, 0.0, 1.0))
-    harsh_bite = float(np.clip((e_bite / e_sum) / 0.22, 0.0, 1.0))
-    air_shimmer = float(np.clip((e_air / e_sum) / 0.08, 0.0, 1.0))
-
-    # 3. Kick/Snare Sub-Band Tempo & Kinetic Momentum (40-1000 Hz percussive stem)
-    S_kick_db = librosa.power_to_db(P_perc[(freqs >= 40) & (freqs <= 1000)], ref=np.max)
-    kick_flux = np.maximum(0.0, np.diff(S_kick_db, axis=1)).mean(axis=0)
-    kick_env = np.pad(kick_flux, (1, 0))
-    tempo, _ = librosa.beat.beat_track(onset_envelope=kick_env, sr=sr, hop_length=512)
-    bpm = round(float(np.atleast_1d(tempo)[0]), 1)
-
-    tg = librosa.feature.tempogram(onset_envelope=kick_env, sr=sr, hop_length=512)
-    tg_mus = np.mean(tg[14:44], axis=1)
-    pulse_lock = float(np.clip(((np.max(tg_mus) / (np.median(tg_mus) + 1e-6)) - 1.08) / 1.35, 0.1, 1.0))
-
-    # Legato Smoothness vs. Staccato Attack Jerk & Continuous Momentum
-    rms_h = librosa.feature.rms(S=S_harm)[0]
-    rms_tot = librosa.feature.rms(S=S_mag)[0]
-    rms_norm = rms_tot / (np.mean(rms_tot) + 1e-6)
-    attack_jerk = float(np.percentile(np.maximum(0.0, np.diff(rms_norm)), 90))
-    legato_smooth = float(np.clip(1.0 - (attack_jerk / 0.52), 0.05, 0.98))
-
-    # Sustained Kinetic Drive (high in Street Race where beat/bass never drops out)
-    sustained_drive = float(np.clip(np.percentile(rms_tot, 20) / (np.percentile(rms_tot, 85) + 1e-6) / 0.55, 0.1, 1.0))
-    kinetic_drive = float(np.clip(0.40 * ((bpm - 65.0) / 85.0) + 0.35 * (attack_jerk / 0.45) + 0.25 * sustained_drive, 0.05, 0.98))
-
-    # Spectral Roughness / Distortion Aggression
-    flatness = float(np.mean(librosa.feature.spectral_flatness(S=S_mag)))
-    zcr = float(np.mean(librosa.feature.zero_crossing_rate(y, hop_length=512)))
-    aggression = float(np.clip(0.40 * harsh_bite + 0.35 * (attack_jerk / 0.48) + 0.25 * (zcr / 0.13 + flatness / 0.06), 0.05, 0.98))
-
-    # 4. Harmonic Chroma: Diatonic Purity vs. Chromatic Tension & Major/Minor Valence
-    chroma = librosa.feature.chroma_stft(S=P_harm, sr=sr, n_fft=2048, hop_length=512)
-    c_mean = np.mean(chroma, axis=1)
-    best_maj_c, best_maj_k = max((float(np.corrcoef(np.roll(MAJ, i), c_mean)[0, 1]), f"{KEYS[i]} Major") for i in range(12))
-    best_min_c, best_min_k = max((float(np.corrcoef(np.roll(MIN, i), c_mean)[0, 1]), f"{KEYS[i]} Minor") for i in range(12))
-
-    # Diatonic purity: fraction of harmonic energy in the 7 in-scale notes vs 5 chromatic tension notes
-    win = 172  # ~4-second windows
-    n_wins = max(1, chroma.shape[1] // win)
-    maj_wins, purities = 0, []
-    for w_idx in range(n_wins):
-        cw = np.mean(chroma[:, w_idx * win:(w_idx + 1) * win], axis=1)
-        if np.sum(cw) < 1e-5:
-            continue
-        sorted_p = np.sort(cw)
-        purities.append(float(np.sum(sorted_p[-7:]) / (np.sum(sorted_p) + 1e-8)))
-        mc = max(float(np.corrcoef(np.roll(MAJ, i), cw)[0, 1]) for i in range(12))
-        nc = max(float(np.corrcoef(np.roll(MIN, i), cw)[0, 1]) for i in range(12))
-        if mc >= nc:
-            maj_wins += 1
-
-    diatonic_purity = float(np.clip((np.mean(purities) - 0.68) / 0.22, 0.1, 0.98)) if purities else 0.5
-    chromatic_tension = 1.0 - diatonic_purity
-    win_valence = (2.0 * (maj_wins / n_wins)) - 1.0
-    valence = float(np.clip(0.60 * win_valence + 0.40 * np.clip((best_maj_c - best_min_c) * 4.5, -1.0, 1.0), -1.0, 1.0))
-    key_name = best_maj_k if valence >= 0 else best_min_k
-
-    # 5. Long-Range Hook Recurrence (>2s lag) & Production Balance
-    step = max(1, chroma.shape[1] // 1200)
-    c_sub = chroma[:, ::step] - np.mean(chroma[:, ::step], axis=1, keepdims=True)
-    c_unit = c_sub / (np.linalg.norm(c_sub, axis=0, keepdims=True) + 1e-8)
-    sim = np.dot(c_unit.T, c_unit)
-    mask = np.abs(np.arange(sim.shape[0])[:, None] - np.arange(sim.shape[0])[None, :]) > max(4, int((2.0 * sr / 512) / step))
-    hook = float(np.percentile(np.maximum(0.0, sim[mask]), 90)) if np.any(mask) else 0.25
-    move = float(np.clip(np.mean(np.linalg.norm(np.diff(chroma, axis=1), axis=0)) / 0.14, 0.25, 1.0))
-    clarity = float(np.clip((max(best_maj_c, best_min_c) - 0.22) / 0.58, 0.1, 1.0))
-
-    musicality = float(np.clip((0.55 * np.clip((hook - 0.15) / 0.50, 0.15, 1.0) + 0.45 * (0.30 + 0.70 * clarity)) * 100.0 * move, 0.0, 100.0))
-    production = float(np.clip(50.0 * pulse_lock + 50.0 * (0.4 + 0.6 * clarity), 0.0, 100.0))
-
-    feats = {
-        "bpm": bpm, "key": key_name, "valence": valence, "harm_dom": harm_dom, "perc_dom": perc_dom,
-        "sub_bass": sub_bass, "warmth": acoustic_warmth, "bite": harsh_bite, "air": air_shimmer,
-        "legato": legato_smooth, "drive": kinetic_drive, "aggr": aggression,
-        "purity": diatonic_purity, "tension": chromatic_tension, "pulse": pulse_lock,
-        "musicality": musicality, "production": production,
-    }
-    FEATURE_CACHE[file_path] = feats
-    return feats
+    models = ["gemini-3.8-flash", "gemini-3.5-flash-lite", "gemini-flash-latest"]
+    try:
+        url = f"https://generativelanguage.googleapis.com/v1beta/models?key={api_key}"
+        with urllib.request.urlopen(url, timeout=10) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+            api_models = [
+                m["name"].replace("models/", "")
+                for m in data.get("models", [])
+                if "generateContent" in m.get("supportedGenerationMethods", [])
+                and "gemini" in m.get("name", "")
+                and "tts" not in m.get("name", "")
+                and "image" not in m.get("name", "")
+            ]
+            flash_models = [m for m in api_models if "flash" in m]
+            for m in flash_models + api_models:
+                if m not in models:
+                    models.append(m)
+            DISCOVERED_MODELS = models
+    except Exception:
+        pass
+    return models
 
 
 def evaluate_track(file_path: str, scenario_text: str) -> dict:
-    f = extract_song_features(file_path)
-    sid = get_scenario_id(scenario_text)
+    if not GEMINI_API_KEYS:
+        raise RuntimeError("No GEMINI_API_KEY found in .env file.")
 
-    if sid == "school":
-        # School Memories: Warm acoustic midrange, high diatonic sing-along purity, moderate tempo, gentle drums
-        s_warmth = gauss(f["warmth"], 0.75, 0.25)
-        s_purity = gauss(f["purity"], 0.85, 0.22)
-        s_harm   = gauss(f["harm_dom"], 0.76, 0.18)
-        s_tempo  = max(gauss(f["bpm"], 96.0, 16.0), 0.75 * gauss(f["bpm"] * 0.5, 96.0, 14.0))
-        s_legato = gauss(f["legato"], 0.72, 0.24)
-        base = 0.25 * s_warmth + 0.25 * s_purity + 0.20 * s_harm + 0.15 * s_tempo + 0.15 * s_legato
-        # Veto Gate: Penalize harsh distortion/aggression or heavy club sub-bass
-        veto = (1.0 - 0.55 * max(0.0, f["aggr"] - 0.42)) * (1.0 - 0.45 * max(0.0, f["bite"] - 0.48))
+    raw_bytes = Path(file_path).read_bytes()
+    file_hash = hashlib.sha256(raw_bytes).hexdigest()[:16]
+    skey = get_scenario_key(scenario_text)
+    cache_key = f"v2_{file_hash}_{skey}"
 
-    elif sid == "monsoon":
-        # Monsoon Mood: High legato smoothness, high harmonic dominance (soft/minimal drums), warm body + fresh air shimmer, slow-mid flow
-        s_legato = gauss(f["legato"], 0.86, 0.20)
-        s_harm   = gauss(f["harm_dom"], 0.84, 0.16)
-        s_warmth = 0.65 * gauss(f["warmth"], 0.78, 0.24) + 0.35 * gauss(f["air"], 0.55, 0.30)
-        s_tempo  = max(gauss(f["bpm"], 86.0, 15.0), 0.75 * gauss(f["bpm"] * 0.5, 86.0, 13.0))
-        s_calm   = gauss(f["aggr"], 0.15, 0.20)
-        base = 0.28 * s_legato + 0.24 * s_harm + 0.20 * s_warmth + 0.14 * s_tempo + 0.14 * s_calm
-        # Veto Gate: Heavily penalize fast/aggressive beats, loud drums, or harsh guitar/synth bite
-        veto = (1.0 - 0.65 * max(0.0, f["aggr"] - 0.35)) * (1.0 - 0.55 * max(0.0, f["drive"] - 0.52)) * (1.0 - 0.50 * max(0.0, f["bite"] - 0.40))
+    cache = _read_cache()
+    if cache_key in cache:
+        print(f"[GEMINI CACHE HIT] {Path(file_path).name} ({skey}) -> 0 API credits used")
+        return cache[cache_key]
 
-    elif sid == "race":
-        # Midnight Street Race: High kinetic drive, fast driving beat (136 BPM), cutting guitar/synth bite (2-4.8kHz), tense Minor valence
-        s_drive  = gauss(f["drive"], 0.85, 0.22)
-        s_bite   = gauss(f["bite"], 0.75, 0.25)
-        s_tempo  = max(gauss(f["bpm"], 136.0, 16.0), 0.80 * gauss(f["bpm"] * 2.0, 136.0, 16.0))
-        s_pulse  = gauss(f["pulse"], 0.82, 0.25)
-        s_minor  = gauss(f["valence"], -0.45, 0.45)
-        base = 0.26 * s_drive + 0.24 * s_bite + 0.20 * s_tempo + 0.15 * s_pulse + 0.15 * s_minor
-        # Veto Gate: Penalize slow/soft acoustic ballads or weak drum drive
-        veto = (1.0 - 0.65 * max(0.0, f["legato"] - 0.65)) * (1.0 - 0.55 * max(0.0, 0.42 - f["drive"]))
+    is_meta_json = False
+    meta_info = {}
+    if raw_bytes.lstrip().startswith(b"{"):
+        try:
+            parsed = json.loads(raw_bytes.decode("utf-8"))
+            if parsed.get("suno_temp_meta"):
+                is_meta_json = True
+                meta_info = parsed
+        except Exception:
+            pass
 
-    else:
-        # Final Boss Battle: High chromatic tension + dark Minor, heavy sub-bass + explosive percussion, high aggression
-        s_aggr    = gauss(f["aggr"], 0.88, 0.22)
-        s_tension = 0.55 * gauss(f["tension"], 0.65, 0.25) + 0.45 * gauss(f["valence"], -0.70, 0.40)
-        s_heavy   = 0.55 * gauss(f["sub_bass"], 0.72, 0.26) + 0.45 * gauss(f["perc_dom"], 0.48, 0.18)
-        s_tempo   = max(gauss(f["bpm"], 142.0, 18.0), 0.82 * gauss(f["bpm"] * 2.0, 142.0, 18.0))
-        base = 0.28 * s_aggr + 0.26 * s_tension + 0.26 * s_heavy + 0.20 * s_tempo
-        # Veto Gate: Penalize cheerful Major keys, soft legato ballads, or thin low-energy mixes
-        veto = (1.0 - 0.65 * max(0.0, f["valence"] - 0.15)) * (1.0 - 0.60 * max(0.0, f["legato"] - 0.58)) * (1.0 - 0.50 * max(0.0, 0.45 - f["aggr"]))
+    specific_rule = SCENARIO_RULES[skey]
 
-    scenario_score = float(np.clip(100.0 * base * np.clip(veto, 0.20, 1.0), 5.0, 100.0))
-
-    # Scenario signature drives 82% of the total score so off-topic random MP3s can never win on generic production alone
-    raw = round(0.82 * scenario_score + 0.10 * f["musicality"] + 0.08 * f["production"], 2)
-    cat = "Top Contender" if raw >= 76 else ("Strong Fit" if raw >= 62 else ("Moderate Fit" if raw >= 48 else "Weak Fit"))
-
-    print(
-        f"[EVAL:{sid.upper()}] {Path(file_path).name} | Key={f['key']} (val={f['valence']:+.2f}) | BPM={f['bpm']} | "
-        f"Warm={f['warmth']:.2f} Legato={f['legato']:.2f} Bite={f['bite']:.2f} Drive={f['drive']:.2f} Aggr={f['aggr']:.2f} "
-        f"Veto={veto:.2f} => Scenario={scenario_score:.1f} TOTAL={raw}"
+    rubric_prompt = (
+        f'You are a strict, expert music competition judge. Do NOT inflate scores.\n'
+        f'Assigned Scenario: "{scenario_text}"\n'
+        f'{specific_rule}\n\n'
+        f'SCORING CALIBRATION ANCHORS:\n'
+        f'- 85 to 98: Exceptional match — nails the exact scenario theme, lyrics/story, mood, tempo, and instrumentation.\n'
+        f'- 65 to 84: Good match — fits the general mood or theme, though some musical or lyrical elements are generic.\n'
+        f'- 40 to 64: Weak/Partial fit — only loosely connected to the scenario.\n'
+        f'- 10 to 39: Mismatched — wrong genre, wrong mood, or unrelated theme/lyrics for this scenario.\n\n'
+        f'First analyze the submission in "critique" (1 sentence), then assign exact decimal scores (e.g. 24.6, 18.3) for each rubric parameter so teams never tie:\n'
+        f'1. scenario_relevance (0.0 to 30.0): Direct fit with the assigned scenario mood, theme, and instruments.\n'
+        f'2. creativity (0.0 to 25.0): Distinctiveness, hook catchiness, and musical originality for this theme.\n'
+        f'3. lyrics_storytelling (0.0 to 20.0): How well the lyrics (or instrumental narrative) tell a story fitting the scenario.\n'
+        f'4. composition (0.0 to 15.0): Cohesion of melody, chord progression, rhythm, and arrangement.\n'
+        f'5. impact (0.0 to 10.0): Emotional resonance and memorability for this scenario.\n\n'
+        f'Return ONLY valid JSON in this exact structure:\n'
+        f'{{"critique": "...", "specs": "Detected Genre/Mood | ~BPM", "scenario_relevance": 0.0, "creativity": 0.0, "lyrics_storytelling": 0.0, "composition": 0.0, "impact": 0.0}}'
     )
 
-    return {
-        "category": cat,
-        "specs": f"{f['key']} | {f['bpm']} BPM",
-        "scores": {
-            "scenario": round(scenario_score, 1),
-            "musicality": round(f["musicality"], 1),
-            "production": round(f["production"], 1),
-            "raw_total": raw,
-            "total": raw,
+    if is_meta_json:
+        parts = [{
+            "text": (
+                f"{rubric_prompt}\n\n"
+                f"--- SUBMITTED SUNO TRACK DATA ---\n"
+                f"Song Title: {meta_info.get('title')}\n"
+                f"Musical Style & Instrumentation Tags: {meta_info.get('style_tags')}\n"
+                f"Page Description: {meta_info.get('description')}\n"
+                f"Song Lyrics / Structure:\n{meta_info.get('lyrics') or '(Instrumental / No lyrics provided)'}"
+            )
+        }]
+    else:
+        ext = Path(file_path).suffix.lower()
+        mime_map = {
+            ".mp3": "audio/mp3", ".wav": "audio/wav", ".m4a": "audio/mp4",
+            ".mp4": "video/mp4", ".ogg": "audio/ogg", ".flac": "audio/flac", ".aac": "audio/aac",
+        }
+        b64_media = base64.b64encode(raw_bytes).decode("utf-8")
+        parts = [
+            {"inline_data": {"mime_type": mime_map.get(ext, "audio/mp3"), "data": b64_media}},
+            {"text": rubric_prompt},
+        ]
+
+    payload = json.dumps({
+        "contents": [{"parts": parts}],
+        "generationConfig": {
+            "responseMimeType": "application/json",
+            "temperature": 0.15,
         },
-    }
+    }).encode("utf-8")
+
+    last_err = "Unknown Gemini API error"
+    with EVAL_LOCK:
+        for api_key in GEMINI_API_KEYS:
+            for model_name in _get_candidate_models(api_key):
+                url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent?key={api_key}"
+                req = urllib.request.Request(url, data=payload, headers={"Content-Type": "application/json"}, method="POST")
+                try:
+                    with urllib.request.urlopen(req, timeout=60) as resp:
+                        body = json.loads(resp.read().decode("utf-8"))
+                        raw_text = body["candidates"][0]["content"]["parts"][0]["text"]
+                        data = json.loads(raw_text)
+
+                        s_rel = _clamp(data.get("scenario_relevance", 0), 0, 30)
+                        s_cre = _clamp(data.get("creativity", 0), 0, 25)
+                        s_lyr = _clamp(data.get("lyrics_storytelling", 0), 0, 20)
+                        s_com = _clamp(data.get("composition", 0), 0, 15)
+                        s_imp = _clamp(data.get("impact", 0), 0, 10)
+
+                        total = round(s_rel + s_cre + s_lyr + s_com + s_imp, 2)
+                        cat = "Top Contender" if total >= 78 else ("Strong Fit" if total >= 64 else ("Moderate Fit" if total >= 50 else "Weak Fit"))
+
+                        result = {
+                            "category": cat,
+                            "specs": str(data.get("specs") or "AI Evaluated"),
+                            "scores": {
+                                "scenario": round((s_rel / 30.0) * 100.0, 1),
+                                "musicality": round(((s_cre + s_lyr) / 45.0) * 100.0, 1),
+                                "production": round(((s_com + s_imp) / 25.0) * 100.0, 1),
+                                "raw_total": total,
+                                "total": total,
+                            },
+                        }
+                        cache[cache_key] = result
+                        _write_cache(cache)
+                        print(f"[GEMINI AI:{model_name}] ({skey.upper()}) => TOTAL={total}/100 | {data.get('critique', '')}")
+                        return result
+                except urllib.error.HTTPError as he:
+                    err_body = he.read().decode("utf-8", errors="ignore")
+                    last_err = f"HTTP {he.code} ({model_name}): {err_body}"
+                    print(f"[GEMINI ERROR] {last_err}")
+                    if he.code == 404:
+                        continue
+                    time.sleep(1)
+                except Exception as e:
+                    last_err = f"{model_name}: {str(e)}"
+                    print(f"[GEMINI ERROR] {last_err}")
+                    time.sleep(1)
+
+    raise RuntimeError(f"Gemini AI evaluation failed: {last_err}")
 
 
 def compare_submissions(subs: list) -> list:
     for s in subs:
         tot = round(float(s["scores"].get("raw_total", s["scores"]["total"])), 2)
         s["scores"]["total"] = tot
-        s["category"] = "Top Contender" if tot >= 76 else ("Strong Fit" if tot >= 62 else ("Moderate Fit" if tot >= 48 else "Weak Fit"))
+        s["category"] = "Top Contender" if tot >= 78 else ("Strong Fit" if tot >= 64 else ("Moderate Fit" if tot >= 50 else "Weak Fit"))
     subs.sort(key=lambda x: (-x["scores"]["total"], -x["scores"].get("scenario", 0), x.get("time", 0)))
     return subs

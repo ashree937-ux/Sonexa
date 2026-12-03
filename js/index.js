@@ -1,25 +1,66 @@
 const pcId = new URLSearchParams(window.location.search).get('pc') || 'default';
 const TEAM_KEY = `lab_team_name_${pcId}`;
 const SUB_KEY = `lab_submission_${pcId}`;
+const EVAL_WORDS = ['LOADING...', 'ANALYZING...', 'EVALUATING...', 'SCORING...'];
 
 const form = document.getElementById('form');
 const teamInput = form.querySelector('input[name="team_name"]');
-const fileInput = form.querySelector('input[name="audio_file"]');
+const urlInput = form.querySelector('input[name="suno_url"]');
 const btn = document.getElementById('btn');
 const box = document.getElementById('result');
+
+let lastDrawId = null, isSpinning = false, isSubmitting = false, evalTimer = null, audioCtx = null;
 
 teamInput.value = localStorage.getItem(TEAM_KEY) || '';
 teamInput.oninput = () => localStorage.setItem(TEAM_KEY, teamInput.value.trim());
 
+function playTick(freq = 180, dur = 0.018) {
+  try {
+    audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+    const osc = audioCtx.createOscillator(), gain = audioCtx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
+    gain.gain.setValueAtTime(0.12, audioCtx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + dur);
+    osc.connect(gain);
+    gain.connect(audioCtx.destination);
+    osc.start();
+    osc.stop(audioCtx.currentTime + dur);
+  } catch (_) {}
+}
+
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => (
+  { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]
+));
+
+function renderLoadingState(teamName, word) {
+  box.style.display = 'block';
+  box.innerHTML = `
+    <div style="display:flex; justify-content:space-between; align-items:center;">
+      <div>
+        <span class="tag">${esc(word)}</span>
+        <div style="font-weight:600; margin-top:8px;">${esc(teamName)}</div>
+        <div class="muted mono" style="font-size:12px;">AI is evaluating your Suno track...</div>
+      </div>
+      <div class="mono" style="font-size:20px; font-weight:700;">${esc(word)}</div>
+    </div>`;
+}
+
 function renderResult(sub, rank, total) {
+  if (sub.status === 'evaluating') {
+    const startMs = (sub.time || Date.now() / 1000) * 1000;
+    const word = EVAL_WORDS[Math.floor(Math.max(0, Date.now() - startMs) / 1400) % EVAL_WORDS.length];
+    renderLoadingState(sub.team, word);
+    return;
+  }
   const s = sub.scores;
   box.style.display = 'block';
   box.innerHTML = `
     <div style="display:flex; justify-content:space-between;">
       <div>
-        <span class="tag">${sub.category}</span>
-        <div style="font-weight:600; margin-top:8px;">${sub.team} — ${sub.title}</div>
-        <div class="muted mono" style="font-size:12px;">Rank #${rank} of ${total} | ${sub.specs}</div>
+        <span class="tag">${esc(sub.category)}</span>
+        <div style="font-weight:600; margin-top:8px;">${esc(sub.team)} — ${esc(sub.title)}</div>
+        <div class="muted mono" style="font-size:12px;">Rank #${rank} of ${total} | ${esc(sub.specs)}</div>
       </div>
       <div class="mono" style="font-size:26px; font-weight:700;">${s.total}</div>
     </div>
@@ -32,29 +73,79 @@ function renderResult(sub, rank, total) {
 
 function setLocked(locked) {
   teamInput.readOnly = locked;
-  fileInput.disabled = locked;
+  urlInput.readOnly = locked;
   btn.disabled = locked;
-  btn.textContent = locked ? 'Track Submitted (Locked)' : 'Submit Track';
+  if (!isSubmitting) {
+    btn.textContent = locked ? 'Track Submitted (Locked)' : 'Submit Track';
+  }
+}
+
+async function animateScenarioSpin(pool, selected) {
+  if (isSpinning) return;
+  isSpinning = true;
+  const win = document.getElementById('drawWindow');
+  const txt = document.getElementById('scenario');
+  const status = document.getElementById('drawStatus');
+
+  win.classList.remove('locked');
+  win.classList.add('playing');
+  if (status) { status.classList.remove('live'); status.textContent = 'ROLLING...'; }
+
+  for (let i = 0; i < 16; i++) {
+    txt.classList.add('roll-out');
+    await new Promise(r => setTimeout(r, 45 + i * 5));
+    txt.classList.add('no-transition');
+    txt.textContent = (i === 15) ? selected : pool[i % pool.length];
+    txt.classList.replace('roll-out', 'roll-in');
+    void txt.offsetHeight;
+    txt.classList.remove('no-transition', 'roll-in');
+    playTick(220 + i * 10, 0.015);
+    await new Promise(r => setTimeout(r, 55 + i * 10));
+  }
+
+  txt.textContent = selected;
+  playTick(520, 0.08);
+  win.classList.remove('playing');
+  win.classList.add('locked');
+  if (status) { status.textContent = 'LOCKED'; status.classList.add('live'); }
+  isSpinning = false;
 }
 
 async function syncState() {
-  const d = await (await fetch('/api/state')).json();
-  document.getElementById('scenario').textContent = d.scenario;
+  if (isSpinning) return;
+  try {
+    const res = await fetch('/api/state');
+    if (!res.ok) return;
+    const d = await res.json();
 
-  const savedTeam = (localStorage.getItem(TEAM_KEY) || '').toLowerCase();
-  const list = d.leaderboard || [];
-  const idx = savedTeam ? list.findIndex(x => (x.team || '').toLowerCase() === savedTeam) : -1;
+    if (lastDrawId !== null && d.draw_id !== lastDrawId && Array.isArray(d.pool)) {
+      lastDrawId = d.draw_id;
+      await animateScenarioSpin(d.pool, d.scenario);
+    } else {
+      lastDrawId = d.draw_id;
+      document.getElementById('scenario').textContent = d.scenario;
+    }
 
-  if (idx !== -1) {
-    teamInput.value = list[idx].team;
-    setLocked(true);
-    renderResult(list[idx], idx + 1, list.length);
-    localStorage.setItem(SUB_KEY, JSON.stringify({ sub: list[idx], rank: idx + 1, total: list.length }));
-  } else if (localStorage.getItem(SUB_KEY)) {
-    localStorage.removeItem(SUB_KEY);
-    box.style.display = 'none';
-    setLocked(false);
-  }
+    if (isSubmitting) return;
+
+    const savedTeam = (localStorage.getItem(TEAM_KEY) || '').toLowerCase();
+    const list = d.leaderboard || [];
+    const idx = savedTeam ? list.findIndex(x => (x.team || '').toLowerCase() === savedTeam) : -1;
+
+    if (idx !== -1) {
+      teamInput.value = list[idx].team;
+      setLocked(true);
+      renderResult(list[idx], idx + 1, list.length);
+      localStorage.setItem(SUB_KEY, JSON.stringify({ sub: list[idx], rank: idx + 1, total: list.length }));
+    } else if (localStorage.getItem(SUB_KEY)) {
+      localStorage.removeItem(SUB_KEY);
+      localStorage.removeItem(TEAM_KEY);
+      form.reset();
+      teamInput.value = '';
+      box.style.display = 'none';
+      setLocked(false);
+    }
+  } catch (_) {}
 }
 
 const cached = localStorage.getItem(SUB_KEY);
@@ -68,28 +159,45 @@ if (cached) {
 }
 
 syncState();
-setInterval(syncState, 3000);
+setInterval(syncState, 1200);
 
 form.onsubmit = async (e) => {
   e.preventDefault();
-  if (teamInput.readOnly) return;
-  localStorage.setItem(TEAM_KEY, teamInput.value.trim());
+  if (teamInput.readOnly || isSubmitting) return;
+
+  const tName = teamInput.value.trim();
+  localStorage.setItem(TEAM_KEY, tName);
+
+  isSubmitting = true;
   btn.disabled = true;
-  btn.textContent = 'Evaluating...';
+  let stepIdx = 0;
+  const updateWords = () => {
+    const w = EVAL_WORDS[stepIdx % EVAL_WORDS.length];
+    btn.textContent = w;
+    renderLoadingState(tName, w);
+    stepIdx++;
+  };
+  updateWords();
+  evalTimer = setInterval(updateWords, 1400);
 
   try {
     const fd = new FormData(form);
-    const f = fd.get('audio_file');
-    fd.append('song_title', f && f.name ? f.name.replace(/\.[^/.]+$/, '') : 'Track');
-
     const res = await fetch('/api/upload', { method: 'POST', body: fd });
     const d = await res.json();
-    if (!res.ok) throw new Error(d.detail || 'Upload error');
+    if (!res.ok) {
+      const msg = Array.isArray(d.detail) ? d.detail.map(x => x.msg).join(', ') : (d.detail || 'Upload error');
+      throw new Error(msg);
+    }
 
+    clearInterval(evalTimer);
+    isSubmitting = false;
     localStorage.setItem(SUB_KEY, JSON.stringify({ sub: d.submission, rank: d.rank, total: d.total }));
     setLocked(true);
     renderResult(d.submission, d.rank, d.total);
   } catch (err) {
+    clearInterval(evalTimer);
+    isSubmitting = false;
+    box.style.display = 'none';
     alert(err.message);
     btn.disabled = false;
     btn.textContent = 'Submit Track';

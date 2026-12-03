@@ -3,52 +3,93 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Song Analyzer</title>
+  <title>Sonexa</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Exo+2:wght@400;500;600;700&family=Orbitron:wght@500;600;700;800&family=Oxanium:wght@500;600;700&display=swap" />
-  <link rel="stylesheet" href="style.css" />
+  <link rel="stylesheet" href="/style.css?v=14" />
 </head>
-<body>
+<body class="dash-body">
   <video class="bg-video" autoplay loop muted playsinline>
     <source src="/bg2.mp4" type="video/mp4" />
   </video>
   <div class="bg-overlay"></div>
 
-  <div class="wide">
-    <header>
-      <div>
-        <h1>Song Analyzer</h1>
-        <p class="muted">Join URL: <span id="host" class="mono">http://localhost:8000</span></p>
-      </div>
+  <!-- Intro Landing Screen -->
+  <div id="introScreen" class="intro-screen">
+    <div class="intro-card">
+      <div class="intro-title">Sonexa</div>
+      <div class="intro-sub">AI Song Evaluation</div>
+      <button type="button" id="startBtn" class="start-btn" onclick="enterGame()">
+        Let's Start
+      </button>
+    </div>
+  </div>
+
+  <!-- Main Single-Screen Dashboard -->
+  <div id="mainDashboard" class="dash-viewport" style="display:none;">
+    <header class="dash-header">
+      <h1>Sonexa</h1>
     </header>
 
-    <div class="panel">
+    <!-- SLOT 1: Scenario Machine (Shown BEFORE song submissions start) -->
+    <div id="scenarioSection" class="panel top-slot-panel">
       <div class="draw-header">
         <h2 style="margin:0;">Scenario Machine</h2>
-        <span id="drawStatus" class="draw-status live">FIXED</span>
+        <div style="display:flex; align-items:center; gap:10px;">
+          <span id="dashDrawStatus" class="draw-status live">LOCKED</span>
+          <button type="button" id="spinBtn" class="spin-inline-btn" onclick="runLuckyDraw()">Start Spinning</button>
+        </div>
       </div>
-
-      <div class="machine-wrap">
-        <div id="drawWindow" class="draw-window">
-          <div id="scenarioText" class="reel-text">Loading scenario...</div>
-        </div>
-
-        <div id="leverBox" class="lever-box" onclick="runLuckyDraw()" title="Pull Lever to Draw Scenario">
-          <div class="lever-track"><div class="lever-shaft"></div></div>
-          <div class="lever-knob">PULL</div>
-        </div>
+      <div id="dashDrawWindow" class="draw-window compact-drum">
+        <div id="dashScenarioText" class="reel-text">Loading scenario...</div>
       </div>
     </div>
 
-    <div class="panel">
-      <h2>Leaderboard</h2>
-      <table>
+    <!-- SLOT 2: Waveform Music Player (Score shown under Song Title) -->
+    <div id="playerSection" class="panel top-slot-panel" style="display:none;">
+      <div class="wire-player">
+        <div class="wp-left">
+          <div class="wp-art">
+            <div class="vinyl-disc" id="mcDisc"></div>
+          </div>
+          <div class="wp-title" id="mcTitle" title="">Waiting...</div>
+          <div class="wp-score mono" id="mcScore">Score: —</div>
+        </div>
+
+        <div class="wp-main">
+          <div class="wp-progress" id="mcProgRow">
+            <span class="mono wp-time" id="mcCur">0:00</span>
+            <input type="range" id="mcSeek" class="mc-seek" min="0" max="100" value="0" />
+            <span class="mono wp-time" id="mcDur">0:00</span>
+          </div>
+
+          <div class="wp-wave" id="mcWave" title="Click to seek"></div>
+
+          <div class="wp-controls" id="mcCtrls">
+            <button type="button" class="wp-ctrl-btn wp-skip" onclick="seekBy(-10)" title="Back 10s">↺10</button>
+            <button type="button" class="wp-ctrl-btn" onclick="prevTrack()" title="Previous Track">⏮</button>
+            <button type="button" class="wp-ctrl-btn wp-play-btn" id="mcPlayBtn" onclick="toggleCardPlay()" title="Play / Pause">▶</button>
+            <button type="button" class="wp-ctrl-btn" onclick="nextTrack()" title="Next Track">⏭</button>
+            <button type="button" class="wp-ctrl-btn wp-skip" onclick="seekBy(10)" title="Forward 10s">10↻</button>
+          </div>
+        </div>
+
+        <audio id="mcAudio" preload="metadata"></audio>
+      </div>
+    </div>
+
+    <!-- LEADERBOARD: Fits all 10 teams on the single screen without scrolling -->
+    <div class="panel board-panel">
+      <div class="board-header">
+        <h2 style="margin:0;">Leaderboard</h2>
+      </div>
+      <table class="board-table">
         <thead>
           <tr>
+            <th>Rank</th>
             <th>Team</th>
-            <th>Total</th>
-            <th style="width:220px;">Audio</th>
+            <th>Score</th>
           </tr>
         </thead>
         <tbody id="tbody"></tbody>
@@ -56,6 +97,6 @@
     </div>
   </div>
 
-  <script src="/js/dashboard.js"></script>
+  <script src="/js/dashboard.js?v=14"></script>
 </body>
 </html>
