@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Exo+2:wght@400;500;600;700&family=Orbitron:wght@500;600;700;800&family=Oxanium:wght@500;600;700&display=swap" />
-  <link rel="stylesheet" href="/style.css?v=18" />
+  <link rel="stylesheet" href="/style.css?v=19" />
 </head>
 <body class="dash-body">
   <video class="bg-video" autoplay loop muted playsinline>
@@ -15,24 +15,19 @@
   </video>
   <div class="bg-overlay"></div>
 
-  <!-- Intro Landing Screen -->
   <div id="introScreen" class="intro-screen">
     <div class="intro-card">
       <div class="intro-title">Sonexa</div>
       <div class="intro-sub">AI Song Evaluation</div>
-      <button type="button" id="startBtn" class="start-btn" onclick="enterGame()">
-        Let's Start
-      </button>
+      <button type="button" id="startBtn" class="start-btn" onclick="enterGame()">Let's Start</button>
     </div>
   </div>
 
-  <!-- Main Single-Screen Dashboard -->
   <div id="mainDashboard" class="dash-viewport" style="display:none;">
     <header class="dash-header">
       <h1>Sonexa</h1>
     </header>
 
-    <!-- SLOT 1: Scenario Machine (Shown BEFORE song submissions start) -->
     <div id="scenarioSection" class="panel top-slot-panel">
       <div class="draw-header">
         <h2 style="margin:0;">Scenario Machine</h2>
@@ -46,12 +41,11 @@
       </div>
     </div>
 
-    <!-- SLOT 2: Waveform Music Player / Suno Embed Deck -->
     <div id="playerSection" class="panel top-slot-panel" style="display:none;">
       <div class="wire-player">
         <div class="wp-left">
           <div class="wp-art">
-            <div class="vinyl-disc" id="mcDisc"></div>
+            <div class="vinyl-disc"></div>
           </div>
           <div class="wp-title" id="mcTitle" title="">Waiting...</div>
           <div class="wp-score mono" id="mcScore">Score: —</div>
@@ -59,31 +53,17 @@
         </div>
 
         <div class="wp-main">
-          <div class="wp-progress" id="mcProgRow">
-            <span class="mono wp-time" id="mcCur">0:00</span>
-            <input type="range" id="mcSeek" class="mc-seek" min="0" max="100" value="0" />
-            <span class="mono wp-time" id="mcDur">0:00</span>
-          </div>
-
-          <div class="wp-wave" id="mcWave" title="Click to seek"></div>
-
-          <div id="mcEmbedBox" style="display:none;"></div>
+          <div id="mcEmbedBox"></div>
           <div id="mcPlayHint" class="wp-hint" style="display:none;"></div>
-
-          <div class="wp-controls" id="mcCtrls">
-            <button type="button" class="wp-ctrl-btn wp-skip" id="mcSkipBack" onclick="seekBy(-10)" title="Back 10s">↺10</button>
-            <button type="button" class="wp-ctrl-btn" onclick="prevTrack()" title="Previous Track">⏮</button>
-            <button type="button" class="wp-ctrl-btn wp-play-btn" id="mcPlayBtn" onclick="toggleCardPlay()" title="Play / Pause">▶</button>
-            <button type="button" class="wp-ctrl-btn" onclick="nextTrack()" title="Next Track">⏭</button>
-            <button type="button" class="wp-ctrl-btn wp-skip" id="mcSkipFwd" onclick="seekBy(10)" title="Forward 10s">10↻</button>
+          <div class="wp-controls">
+            <button type="button" class="wp-ctrl-btn" onclick="stepTrack(-1)" title="Previous Track">⏮</button>
+            <button type="button" class="wp-ctrl-btn wp-play-btn" onclick="playTeamIndex(curIdx)" title="Play">▶</button>
+            <button type="button" class="wp-ctrl-btn" onclick="stepTrack(1)" title="Next Track">⏭</button>
           </div>
         </div>
-
-        <audio id="mcAudio" preload="metadata"></audio>
       </div>
     </div>
 
-    <!-- LEADERBOARD: Fits all 10 teams on the single screen with Play button -->
     <div class="panel board-panel">
       <div class="board-header">
         <h2 style="margin:0;">Leaderboard</h2>
@@ -102,6 +82,6 @@
     </div>
   </div>
 
-  <script src="/js/dashboard.js?v=18"></script>
+  <script src="/js/dashboard.js?v=19"></script>
 </body>
 </html>
