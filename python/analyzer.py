@@ -86,7 +86,9 @@ def _read_cache() -> dict:
 
 def _write_cache(cache: dict):
     AI_CACHE_FILE.parent.mkdir(parents=True, exist_ok=True)
-    AI_CACHE_FILE.write_text(json.dumps(cache, indent=2))
+    tmp = AI_CACHE_FILE.with_suffix(".tmp")
+    tmp.write_text(json.dumps(cache, indent=2), encoding="utf-8")
+    tmp.replace(AI_CACHE_FILE)
 
 
 def _clamp(val, lo, hi) -> float:
@@ -96,8 +98,28 @@ def _clamp(val, lo, hi) -> float:
         return float(lo)
 
 
-def _extract_scores_from_json(raw_text: str) -> dict:
-    cleaned = re.sub(r"^```(?:json)?|```$", "", raw_text.strip(), flags=re.MULTILINE).strip()
+CURATED_FLASH_MODELS = [
+    "gemini-3.5-flash-lite",
+    "gemini-flash-lite-latest",
+    "gemini-3.1-flash-lite",
+    "gemini-3.1-flash-lite-preview",
+    "gemini-3-flash-preview",
+    "gemini-3.8-flash",
+]
+_EXCLUDED_MODEL_TOKENS = ("tts", "image", "customtools", "robotics", "computer-use", "nano-banana", "transcribe", "omni", "gemini-2.", "gemini-1.", "-pro")
+
+
+def _extract_scores_from_json(body: dict) -> dict:
+    candidates = body.get("candidates") or []
+    if not candidates:
+        raise ValueError("Gemini returned empty candidates list")
+    parts_out = (candidates[0].get("content") or {}).get("parts") or []
+    text_chunks = [
+        p.get("text", "") for p in parts_out
+        if isinstance(p, dict) and not p.get("thought") and p.get("text")
+    ]
+    raw_text = "".join(text_chunks).strip()
+    cleaned = re.sub(r"^```(?:json)?|```$", "", raw_text, flags=re.MULTILINE).strip()
     data = json.loads(cleaned)
     if isinstance(data, list) and data:
         data = data[0]
@@ -108,32 +130,57 @@ def _extract_scores_from_json(raw_text: str) -> dict:
     return data
 
 
-def _get_candidate_models(api_key: str) -> list:
+def _discover_backup_models(api_key: str) -> list:
     global DISCOVERED_MODELS
     if DISCOVERED_MODELS:
         return DISCOVERED_MODELS
 
-    models = ["gemini-2.5-flash", "gemini-flash-latest"]
+    models = list(CURATED_FLASH_MODELS)
     try:
         url = f"https://generativelanguage.googleapis.com/v1beta/models?key={api_key}"
-        with urllib.request.urlopen(url, timeout=10) as resp:
+        with urllib.request.urlopen(url, timeout=8) as resp:
             data = json.loads(resp.read().decode("utf-8"))
-            api_models = [
-                m["name"].replace("models/", "")
-                for m in data.get("models", [])
-                if "generateContent" in m.get("supportedGenerationMethods", [])
-                and "gemini" in m.get("name", "")
-                and "tts" not in m.get("name", "")
-                and "image" not in m.get("name", "")
-            ]
-            flash_models = [m for m in api_models if "flash" in m]
-            for m in flash_models + api_models:
-                if m not in models:
-                    models.append(m)
+            for m in data.get("models", []):
+                name = m.get("name", "").replace("models/", "")
+                if (
+                    "generateContent" in m.get("supportedGenerationMethods", [])
+                    and "gemini" in name
+                    and "flash" in name
+                    and not any(tok in name for tok in _EXCLUDED_MODEL_TOKENS)
+                    and name not in models
+                ):
+                    models.append(name)
             DISCOVERED_MODELS = models
     except Exception:
         pass
     return models
+
+
+def probe_gemini_health(check_live: bool = False) -> dict:
+    info = {"keys_configured": len(GEMINI_API_KEYS), "ok": len(GEMINI_API_KEYS) > 0}
+    if not GEMINI_API_KEYS:
+        info["error"] = "No GEMINI_API_KEY configured in python/.env"
+        return info
+    if not check_live:
+        return info
+
+    payload = json.dumps({
+        "contents": [{"parts": [{"text": 'Return JSON: {"ok": true}'}]}],
+        "generationConfig": {"responseMimeType": "application/json", "temperature": 0.15},
+    }).encode("utf-8")
+    for key_idx, api_key in enumerate(GEMINI_API_KEYS, 1):
+        for model_name in CURATED_FLASH_MODELS[:4]:
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent?key={api_key}"
+            req = urllib.request.Request(url, data=payload, headers={"Content-Type": "application/json"}, method="POST")
+            try:
+                with urllib.request.urlopen(req, timeout=10) as resp:
+                    _extract_scores_from_json(json.loads(resp.read().decode("utf-8")))
+                    info.update({"ok": True, "working_model": model_name, "working_key_index": key_idx})
+                    return info
+            except Exception as e:
+                info["last_error"] = f"{model_name}: {e}"
+    info["ok"] = False
+    return info
 
 
 def _call_gemini(parts: list, skey: str, label: str) -> dict:
@@ -147,15 +194,25 @@ def _call_gemini(parts: list, skey: str, label: str) -> dict:
 
     last_err = "Unknown Gemini API error"
     with EVAL_LOCK:
-        for api_key in GEMINI_API_KEYS:
-            for model_name in _get_candidate_models(api_key):
+        model_list = list(CURATED_FLASH_MODELS)
+        bad_keys = set()
+        tried_discovery = False
+        idx = 0
+
+        while idx < len(model_list):
+            model_name = model_list[idx]
+            idx += 1
+            model_404 = False
+
+            for api_key in GEMINI_API_KEYS:
+                if api_key in bad_keys:
+                    continue
                 url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent?key={api_key}"
                 req = urllib.request.Request(url, data=payload, headers={"Content-Type": "application/json"}, method="POST")
                 try:
-                    with urllib.request.urlopen(req, timeout=60) as resp:
+                    with urllib.request.urlopen(req, timeout=22) as resp:
                         body = json.loads(resp.read().decode("utf-8"))
-                        raw_text = body["candidates"][0]["content"]["parts"][0]["text"]
-                        data = _extract_scores_from_json(raw_text)
+                        data = _extract_scores_from_json(body)
 
                         s_rel = _clamp(data.get("scenario_relevance") or data.get("scenario") or 16.0, 2.0, 30.0)
                         s_cre = _clamp(data.get("creativity") or data.get("originality") or 14.0, 2.0, 25.0)
@@ -180,17 +237,28 @@ def _call_gemini(parts: list, skey: str, label: str) -> dict:
                         }
                 except urllib.error.HTTPError as he:
                     err_body = he.read().decode("utf-8", errors="ignore")
-                    last_err = f"HTTP {he.code} ({model_name}): {err_body}"
+                    last_err = f"HTTP {he.code} ({model_name}): {err_body[:240]}"
                     print(f"[GEMINI ERROR] {last_err}")
-                    if he.code == 400 and "INVALID_ARGUMENT" in err_body:
-                        raise ValueError(last_err)
                     if he.code == 404:
+                        model_404 = True
+                        break
+                    if he.code in (401, 403) or "API_KEY_INVALID" in err_body:
+                        bad_keys.add(api_key)
                         continue
-                    time.sleep(1)
+                    if he.code == 400 and any(msg in err_body for msg in ("Unable to process input", "media data is empty", "audio data is empty", "Request payload size exceeds")):
+                        raise ValueError(last_err)
+                    time.sleep(0.35)
                 except Exception as e:
                     last_err = f"{model_name}: {str(e)}"
                     print(f"[GEMINI ERROR] {last_err}")
-                    time.sleep(1)
+                    time.sleep(0.35)
+
+            if model_404 and idx == len(model_list) and not tried_discovery:
+                tried_discovery = True
+                probe_key = next((k for k in GEMINI_API_KEYS if k not in bad_keys), GEMINI_API_KEYS[0])
+                for discovered in _discover_backup_models(probe_key):
+                    if discovered not in model_list:
+                        model_list.append(discovered)
 
     raise RuntimeError(f"Gemini AI evaluation failed: {last_err}")
 

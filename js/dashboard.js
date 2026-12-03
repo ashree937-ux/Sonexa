@@ -1,3 +1,9 @@
+if (window.location.hostname === '0.0.0.0') {
+  const targetUrl = new URL(window.location.href);
+  targetUrl.hostname = 'localhost';
+  window.location.replace(targetUrl.toString());
+}
+
 const LIST_KEY = 'sonexa_cached_list';
 const IDX_KEY = 'sonexa_cur_idx';
 const EVAL_WORDS = ['LOADING...', 'ANALYZING...', 'EVALUATING...', 'SCORING...'];
@@ -7,12 +13,32 @@ localStorage.removeItem('sonexa_started');
 let playlist = JSON.parse(localStorage.getItem(LIST_KEY) || '[]');
 let curIdx = parseInt(localStorage.getItem(IDX_KEY) || '0', 10) || 0;
 let isDrawing = false, audioCtx = null, hadSubmissions = playlist.length > 0;
+let embedPlayNonce = 0;
+let activeEmbedKey = '';
+let lastTableHtml = '';
 
 const mcAudio = document.getElementById('mcAudio');
 const mcDisc = document.getElementById('mcDisc');
 const mcPlayBtn = document.getElementById('mcPlayBtn');
 const mcSeek = document.getElementById('mcSeek');
 const mcWave = document.getElementById('mcWave');
+
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => (
+  { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]
+));
+
+function withAutoplay(embedUrl, nonce) {
+  if (!nonce) return embedUrl;
+  try {
+    const u = new URL(embedUrl);
+    u.searchParams.set('autoplay', '1');
+    u.searchParams.set('_p', String(nonce));
+    return u.toString();
+  } catch (_) {
+    const sep = embedUrl.includes('?') ? '&' : '?';
+    return `${embedUrl}${sep}autoplay=1&_p=${nonce}`;
+  }
+}
 
 if (mcWave && !mcWave.children.length) {
   const heights = [28, 45, 62, 38, 80, 54, 92, 66, 40, 74, 88, 50, 96, 60, 42, 78, 64, 90, 48, 70, 84, 52, 94, 58, 36, 76, 68, 86, 44, 72, 60, 40];
@@ -72,6 +98,8 @@ function updateTopSlotAndPlayer() {
   const scenSec = document.getElementById('scenarioSection');
   const playSec = document.getElementById('playerSection');
   const embedBox = document.getElementById('mcEmbedBox');
+  const playHint = document.getElementById('mcPlayHint');
+  const extLink = document.getElementById('mcExtLink');
   const progRow = document.getElementById('mcProgRow');
   const skipBack = document.getElementById('mcSkipBack');
   const skipFwd = document.getElementById('mcSkipFwd');
@@ -83,28 +111,52 @@ function updateTopSlotAndPlayer() {
     mcAudio.removeAttribute('data-id');
     mcDisc.classList.remove('spinning');
     if (mcWave) mcWave.classList.remove('playing');
-    mcPlayBtn.textContent = '▶';
-    if (embedBox) { embedBox.style.display = 'none'; embedBox.innerHTML = ''; embedBox.removeAttribute('data-id'); }
+    if (mcPlayBtn) mcPlayBtn.textContent = '▶';
+    if (extLink) extLink.style.display = 'none';
+    if (playHint) playHint.style.display = 'none';
+    if (embedBox) {
+      embedBox.style.display = 'none';
+      embedBox.innerHTML = '';
+      activeEmbedKey = '';
+    }
     return;
   }
 
   if (scenSec) scenSec.style.display = 'none';
   if (playSec) playSec.style.display = 'block';
 
-  if (curIdx >= playlist.length) curIdx = 0;
+  if (curIdx >= playlist.length || curIdx < 0) curIdx = 0;
   localStorage.setItem(IDX_KEY, String(curIdx));
   const item = playlist[curIdx];
 
-  document.getElementById('mcTitle').textContent = `${item.team} — ${item.title}`;
+  const titleEl = document.getElementById('mcTitle');
+  const fullTitle = `${item.team} — ${item.title}`;
+  titleEl.textContent = fullTitle;
+  titleEl.title = fullTitle;
   document.getElementById('mcScore').textContent = `Score: ${getScoreStatus(item)}`;
 
+  if (extLink) {
+    const extHref = item.suno_url || item.embed_url || '';
+    if (extHref) {
+      extLink.href = extHref;
+      extLink.style.display = 'inline-block';
+    } else {
+      extLink.style.display = 'none';
+    }
+  }
+
   if (item.url) {
-    if (embedBox) { embedBox.style.display = 'none'; embedBox.innerHTML = ''; embedBox.removeAttribute('data-id'); }
+    if (embedBox) {
+      embedBox.style.display = 'none';
+      embedBox.innerHTML = '';
+      activeEmbedKey = '';
+    }
+    if (playHint) playHint.style.display = 'none';
     if (progRow) progRow.style.display = 'flex';
     if (mcWave) mcWave.style.display = 'flex';
     if (skipBack) skipBack.style.display = 'inline-block';
     if (skipFwd) skipFwd.style.display = 'inline-block';
-    mcPlayBtn.style.display = 'inline-block';
+    if (mcPlayBtn) mcPlayBtn.style.display = 'inline-block';
     if (mcAudio.getAttribute('data-id') !== item.id) {
       mcAudio.src = item.url;
       mcAudio.setAttribute('data-id', item.id);
@@ -115,17 +167,32 @@ function updateTopSlotAndPlayer() {
     }
   } else if (item.embed_url) {
     if (!mcAudio.paused) mcAudio.pause();
+    mcAudio.removeAttribute('src');
+    mcAudio.removeAttribute('data-id');
     mcDisc.classList.remove('spinning');
     if (progRow) progRow.style.display = 'none';
     if (mcWave) mcWave.style.display = 'none';
     if (skipBack) skipBack.style.display = 'none';
     if (skipFwd) skipFwd.style.display = 'none';
-    mcPlayBtn.style.display = 'none';
+    if (mcPlayBtn) {
+      mcPlayBtn.style.display = 'inline-block';
+      mcPlayBtn.textContent = '▶';
+    }
+    if (playHint) {
+      if (!window.isSecureContext) {
+        playHint.textContent = 'Open via http://localhost:8000/dashboard.html for inline Suno audio (or use Open on Suno ↗).';
+        playHint.style.display = 'block';
+      } else {
+        playHint.style.display = 'none';
+      }
+    }
     if (embedBox) {
       embedBox.style.display = 'block';
-      if (embedBox.getAttribute('data-id') !== item.id) {
-        embedBox.setAttribute('data-id', item.id);
-        embedBox.innerHTML = `<iframe src="${item.embed_url}" width="100%" height="118" frameborder="0" allow="autoplay; encrypted-media" style="border-radius:6px; border:1px solid rgba(255,255,255,0.2);"></iframe>`;
+      const key = `${item.id}:${embedPlayNonce}`;
+      if (activeEmbedKey !== key) {
+        activeEmbedKey = key;
+        const srcUrl = withAutoplay(item.embed_url, embedPlayNonce);
+        embedBox.innerHTML = `<iframe src="${esc(srcUrl)}" width="100%" height="140" frameborder="0" allow="autoplay; encrypted-media; fullscreen; clipboard-write; picture-in-picture" allowfullscreen referrerpolicy="no-referrer-when-downgrade"></iframe>`;
       }
     }
   }
@@ -135,10 +202,10 @@ function playTeamIndex(idx) {
   if (!playlist.length || idx < 0 || idx >= playlist.length) return;
   const isSame = (curIdx === idx);
   curIdx = idx;
-  updateTopSlotAndPlayer();
-
   const item = playlist[curIdx];
+
   if (item && item.url) {
+    updateTopSlotAndPlayer();
     if (isSame && !mcAudio.paused) {
       mcAudio.pause();
       mcDisc.classList.remove('spinning');
@@ -151,8 +218,8 @@ function playTeamIndex(idx) {
       mcPlayBtn.textContent = '❚❚';
     }
   } else if (item && item.embed_url) {
-    const playSec = document.getElementById('playerSection');
-    if (playSec) playSec.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    embedPlayNonce += 1;
+    updateTopSlotAndPlayer();
   }
   renderTable();
 }
@@ -173,14 +240,20 @@ window.seekBy = seekBy;
 
 function nextTrack() {
   if (!playlist.length) return;
-  const wasPlaying = !mcAudio.paused;
+  const wasPlayingAudio = !mcAudio.paused;
+  const wasPlayingEmbed = !playlist[curIdx]?.url && embedPlayNonce > 0;
   curIdx = (curIdx + 1) % playlist.length;
-  updateTopSlotAndPlayer();
-  if (wasPlaying && playlist[curIdx].url) {
-    mcAudio.play().catch(() => {});
-    mcDisc.classList.add('spinning');
-    if (mcWave) mcWave.classList.add('playing');
-    mcPlayBtn.textContent = '❚❚';
+  if (playlist[curIdx]?.url) {
+    updateTopSlotAndPlayer();
+    if (wasPlayingAudio) {
+      mcAudio.play().catch(() => {});
+      mcDisc.classList.add('spinning');
+      if (mcWave) mcWave.classList.add('playing');
+      mcPlayBtn.textContent = '❚❚';
+    }
+  } else {
+    if (wasPlayingEmbed) embedPlayNonce += 1;
+    updateTopSlotAndPlayer();
   }
   renderTable();
 }
@@ -188,14 +261,20 @@ window.nextTrack = nextTrack;
 
 function prevTrack() {
   if (!playlist.length) return;
-  const wasPlaying = !mcAudio.paused;
+  const wasPlayingAudio = !mcAudio.paused;
+  const wasPlayingEmbed = !playlist[curIdx]?.url && embedPlayNonce > 0;
   curIdx = (curIdx - 1 + playlist.length) % playlist.length;
-  updateTopSlotAndPlayer();
-  if (wasPlaying && playlist[curIdx].url) {
-    mcAudio.play().catch(() => {});
-    mcDisc.classList.add('spinning');
-    if (mcWave) mcWave.classList.add('playing');
-    mcPlayBtn.textContent = '❚❚';
+  if (playlist[curIdx]?.url) {
+    updateTopSlotAndPlayer();
+    if (wasPlayingAudio) {
+      mcAudio.play().catch(() => {});
+      mcDisc.classList.add('spinning');
+      if (mcWave) mcWave.classList.add('playing');
+      mcPlayBtn.textContent = '❚❚';
+    }
+  } else {
+    if (wasPlayingEmbed) embedPlayNonce += 1;
+    updateTopSlotAndPlayer();
   }
   renderTable();
 }
@@ -229,14 +308,16 @@ function renderTable() {
   const tb = document.getElementById('tbody');
   if (!tb) return;
 
-  tb.innerHTML = playlist.length ? playlist.map((x, i) => {
+  const html = playlist.length ? playlist.map((x, i) => {
     const isThisPlaying = (i === curIdx && !mcAudio.paused && Boolean(x.url));
-    const btnLabel = isThisPlaying ? '❚❚ Pause' : (i === curIdx && !x.url ? 'Active' : '▶ Play');
+    const btnLabel = x.url
+      ? (isThisPlaying ? '❚❚ Pause' : '▶ Play')
+      : (i === curIdx && embedPlayNonce > 0 ? '▶ Replay' : '▶ Play');
     return `
       <tr class="${i === 0 ? 'top' : ''} ${i === curIdx ? 'active-row' : ''}">
         <td class="mono muted" style="text-align:left;">${String(i + 1).padStart(2, '0')}</td>
-        <td style="font-weight:600; text-align:left;">${x.team} <span class="muted" style="font-weight:400; font-size:12px;">— ${x.title}</span></td>
-        <td class="mono" style="font-weight:700; text-align:right;">${getScoreStatus(x)}</td>
+        <td style="font-weight:600; text-align:left;">${esc(x.team)} <span class="muted" style="font-weight:400; font-size:12px;">— ${esc(x.title)}</span></td>
+        <td class="mono" style="font-weight:700; text-align:right;">${esc(getScoreStatus(x))}</td>
         <td style="text-align:right;">
           <button type="button" class="spin-inline-btn" onclick="playTeamIndex(${i})" style="padding:4px 12px; font-size:10px;">
             ${btnLabel}
@@ -244,18 +325,26 @@ function renderTable() {
         </td>
       </tr>`;
   }).join('') : '<tr><td colspan="4" class="muted" style="text-align:center; padding:24px;">Waiting for teams to submit their tracks...</td></tr>';
+
+  if (html !== lastTableHtml) {
+    lastTableHtml = html;
+    tb.innerHTML = html;
+  }
 }
 
 async function load() {
   if (isDrawing) return;
   try {
-    const d = await (await fetch('/api/state')).json();
+    const res = await fetch('/api/state');
+    if (!res.ok) return;
+    const d = await res.json();
     const scenTxt = document.getElementById('dashScenarioText');
     if (scenTxt && d.scenario) scenTxt.textContent = d.scenario;
 
     const serverList = d.leaderboard || [];
     if (serverList.length === 0 && hadSubmissions) {
       curIdx = 0;
+      embedPlayNonce = 0;
       hadSubmissions = false;
       localStorage.removeItem(LIST_KEY);
       localStorage.removeItem(IDX_KEY);
@@ -274,7 +363,14 @@ updateTopSlotAndPlayer();
 renderTable();
 load();
 setInterval(load, 1000);
-setInterval(() => { if (!isDrawing) { updateTopSlotAndPlayer(); renderTable(); } }, 500);
+setInterval(() => {
+  if (isDrawing || !playlist.length) return;
+  const item = playlist[curIdx];
+  if (item && item.status === 'evaluating') {
+    document.getElementById('mcScore').textContent = `Score: ${getScoreStatus(item)}`;
+    renderTable();
+  }
+}, 500);
 
 async function runLuckyDraw() {
   if (isDrawing) return;

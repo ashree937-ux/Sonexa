@@ -1,4 +1,4 @@
-import sys, re, hashlib, json, time, random, asyncio, subprocess
+import sys, re, hashlib, json, time, random, asyncio, subprocess, threading, shutil
 from pathlib import Path
 from fastapi import FastAPI, Form, HTTPException
 from fastapi.responses import FileResponse
@@ -8,7 +8,7 @@ import uvicorn
 PY_DIR = Path(__file__).resolve().parent
 ROOT = PY_DIR.parent
 sys.path.insert(0, str(PY_DIR))
-from analyzer import SCENARIOS, evaluate_track, compare_submissions  # type: ignore
+from analyzer import SCENARIOS, evaluate_track, compare_submissions, probe_gemini_health  # type: ignore
 
 STATIC_DIR = ROOT / "static"
 JS_DIR = ROOT / "js"
@@ -18,6 +18,7 @@ UPLOADS.mkdir(parents=True, exist_ok=True)
 
 app = FastAPI()
 DRAW_STATE = {"draw_id": int(time.time())}
+DB_LOCK = threading.Lock()
 
 UUID_PATTERN = r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
 SONG_UUID_RE = re.compile(rf"/(?:song|embed)/({UUID_PATTERN})")
@@ -52,8 +53,6 @@ def _is_valid_media_bytes(path: Path) -> tuple[bool, str]:
     else:
         return False, ""
 
-    # Double-check decodability with native OS audio tool if present
-    import shutil
     if shutil.which("afinfo"):
         chk = subprocess.run(["afinfo", str(path)], capture_output=True)
         if chk.returncode != 0:
@@ -220,29 +219,82 @@ def fetch_suno_track(suno_url: str, dest_path: Path) -> dict:
     return {"title": title, "embed_url": embed_url, "suno_url": url, "is_audio": False, "path": dest_path}
 
 
-def load_db():
+def _save_db_unlocked(d: dict) -> None:
+    d["submissions"] = compare_submissions(d.get("submissions", []))
+    STORE.parent.mkdir(parents=True, exist_ok=True)
+    tmp = STORE.with_suffix(".tmp")
+    tmp.write_text(json.dumps(d, indent=2), encoding="utf-8")
+    tmp.replace(STORE)
+
+
+def _load_db_unlocked() -> dict:
     if STORE.exists():
         try:
-            d = json.loads(STORE.read_text())
+            d = json.loads(STORE.read_text(encoding="utf-8"))
             if isinstance(d.get("scenario"), str) and "submissions" in d:
                 valid = [
                     s for s in d["submissions"]
                     if s.get("status") == "evaluating" or Path(s.get("path", "")).exists()
                 ]
                 if len(valid) != len(d["submissions"]):
-                    d["submissions"] = compare_submissions(valid)
-                    STORE.write_text(json.dumps(d, indent=2))
+                    d["submissions"] = valid
+                    _save_db_unlocked(d)
                 return d
-        except Exception:
-            pass
+        except Exception as e:
+            print(f"[DB LOAD WARNING] Could not parse store.json cleanly: {e}")
+            backup = STORE.with_suffix(f".corrupt.{int(time.time())}.json")
+            try:
+                STORE.replace(backup)
+            except Exception:
+                pass
     d = {"scenario": SCENARIOS[0], "submissions": []}
-    STORE.write_text(json.dumps(d, indent=2))
+    _save_db_unlocked(d)
     return d
 
 
-def save_db(d):
-    d["submissions"] = compare_submissions(d.get("submissions", []))
-    STORE.write_text(json.dumps(d, indent=2))
+def load_db() -> dict:
+    with DB_LOCK:
+        return _load_db_unlocked()
+
+
+def save_db(d: dict) -> None:
+    with DB_LOCK:
+        _save_db_unlocked(d)
+
+
+def update_db(mutator):
+    with DB_LOCK:
+        d = _load_db_unlocked()
+        out = mutator(d)
+        _save_db_unlocked(d)
+        return d, out
+
+
+def _cleanup_stale_evaluating() -> None:
+    def _clean(d: dict):
+        kept = []
+        for s in d.get("submissions", []):
+            p = Path(s.get("path", ""))
+            if s.get("status") == "evaluating" and (not p.exists() or p.stat().st_size < 200):
+                p.unlink(missing_ok=True)
+                p.with_suffix(".meta.json").unlink(missing_ok=True)
+                continue
+            if s.get("status") == "evaluating":
+                s["status"] = "completed"
+            kept.append(s)
+        d["submissions"] = kept
+    update_db(_clean)
+
+
+_cleanup_stale_evaluating()
+
+
+@app.get("/api/health")
+def health(live: int = 0):
+    db = load_db()
+    gem = probe_gemini_health(check_live=bool(live))
+    status = "ok" if gem.get("ok") else "degraded"
+    return {"status": status, "gemini": gem, "submissions": len(db.get("submissions", []))}
 
 
 @app.get("/api/state")
@@ -256,32 +308,50 @@ def state():
     }
 
 
-@app.post("/api/draw-scenario")
-async def draw_scenario():
+async def _rescore_all(scenario_text: str, draw_id: int):
     db = load_db()
-    db["scenario"] = random.choice([s for s in SCENARIOS if s != db["scenario"]] or SCENARIOS)
-    for s in db["submissions"]:
-        s["status"] = "evaluating"
-    save_db(db)
-    DRAW_STATE["draw_id"] += 1
-
-    updated = []
-    for s in db["submissions"]:
-        if Path(s.get("path", "")).exists():
+    for s in list(db.get("submissions", [])):
+        if DRAW_STATE["draw_id"] != draw_id:
+            return
+        sid = s.get("id")
+        spath = s.get("path", "")
+        if Path(spath).exists():
             try:
-                res = await asyncio.to_thread(evaluate_track, s["path"], db["scenario"])
-                updated.append(dict(s, status="completed", **res))
+                res = await asyncio.to_thread(evaluate_track, spath, scenario_text)
+                def _apply(d):
+                    for item in d["submissions"]:
+                        if item.get("id") == sid:
+                            item.update(status="completed", **res)
+                            break
+                update_db(_apply)
+                continue
             except Exception as e:
                 print(f"[RESCORE ERROR] {s.get('team')}: {e}")
-                updated.append(dict(s, status="completed"))
-    db["submissions"] = updated
-    save_db(db)
-    return {"selected": db["scenario"], "pool": SCENARIOS, "draw_id": DRAW_STATE["draw_id"]}
+        def _restore(d):
+            for item in d["submissions"]:
+                if item.get("id") == sid:
+                    item["status"] = "completed"
+                    break
+        update_db(_restore)
+
+
+@app.post("/api/draw-scenario")
+async def draw_scenario():
+    def _pick(d):
+        d["scenario"] = random.choice([s for s in SCENARIOS if s != d["scenario"]] or SCENARIOS)
+        for s in d["submissions"]:
+            s["status"] = "evaluating"
+        return d["scenario"]
+
+    db, selected = update_db(_pick)
+    DRAW_STATE["draw_id"] += 1
+    if db.get("submissions"):
+        asyncio.create_task(_rescore_all(selected, DRAW_STATE["draw_id"]))
+    return {"selected": selected, "pool": SCENARIOS, "draw_id": DRAW_STATE["draw_id"]}
 
 
 @app.post("/api/upload")
 async def upload(team_name: str = Form(...), suno_url: str = Form(...)):
-    db = load_db()
     clean_team = team_name.strip()
     clean_url = suno_url.strip()
 
@@ -290,9 +360,6 @@ async def upload(team_name: str = Form(...), suno_url: str = Form(...)):
 
     if not clean_url:
         raise HTTPException(400, "Please paste a valid Suno song link.")
-
-    if any(s.get("team", "").lower() == clean_team.lower() for s in db["submissions"]):
-        raise HTTPException(400, "This team has already submitted. Submissions cannot be modified.")
 
     fname = f"{int(time.time()*1000)}.mp3"
     fpath = UPLOADS / fname
@@ -312,50 +379,53 @@ async def upload(team_name: str = Form(...), suno_url: str = Form(...)):
         "specs": "AI Evaluating...",
         "scores": {"scenario": 0, "musicality": 0, "production": 0, "raw_total": 0, "total": 0},
     }
-    db["submissions"].append(pending_entry)
-    save_db(db)
+
+    def _insert_pending(d):
+        if any(s.get("team", "").lower() == clean_team.lower() for s in d["submissions"]):
+            return False
+        d["submissions"].append(pending_entry)
+        return True
+
+    db, inserted = update_db(_insert_pending)
+    if not inserted:
+        fpath.unlink(missing_ok=True)
+        raise HTTPException(400, "This team has already submitted. Submissions cannot be modified.")
 
     actual_path = fpath
     try:
         track_info = await asyncio.to_thread(fetch_suno_track, clean_url, fpath)
         actual_path = track_info.get("path", fpath)
-        db = load_db()
-        for s in db["submissions"]:
-            if s["id"] == fname:
-                s.update(
-                    path=str(actual_path),
-                    title=track_info["title"],
-                    url=f"/uploads/{actual_path.name}" if track_info["is_audio"] else "",
-                    embed_url=track_info["embed_url"],
-                    suno_url=track_info["suno_url"],
-                )
-                break
-        save_db(db)
+
+        def _attach_track(d):
+            for s in d["submissions"]:
+                if s["id"] == fname:
+                    s.update(
+                        path=str(actual_path),
+                        title=track_info["title"],
+                        url=f"/uploads/{actual_path.name}" if track_info["is_audio"] else "",
+                        embed_url=track_info["embed_url"],
+                        suno_url=track_info["suno_url"],
+                    )
+                    break
+
+        db, _ = update_db(_attach_track)
         res = await asyncio.to_thread(evaluate_track, str(actual_path), db["scenario"])
     except Exception as e:
-        db = load_db()
-        db["submissions"] = [s for s in db["submissions"] if s["id"] != fname]
-        save_db(db)
+        def _rollback(d):
+            d["submissions"] = [s for s in d["submissions"] if s["id"] != fname]
+        update_db(_rollback)
         fpath.unlink(missing_ok=True)
         actual_path.unlink(missing_ok=True)
         actual_path.with_suffix(".meta.json").unlink(missing_ok=True)
         raise HTTPException(400, str(e))
 
-    db = load_db()
-    for s in db["submissions"]:
-        if s["id"] == fname:
-            s.update(
-                path=str(actual_path),
-                title=track_info["title"],
-                url=f"/uploads/{actual_path.name}" if track_info["is_audio"] else "",
-                embed_url=track_info["embed_url"],
-                suno_url=track_info["suno_url"],
-                status="completed",
-                **res,
-            )
-            break
-    save_db(db)
+    def _finalize(d):
+        for s in d["submissions"]:
+            if s["id"] == fname:
+                s.update(status="completed", **res)
+                break
 
+    db, _ = update_db(_finalize)
     ranked = db["submissions"]
     rank = next((i + 1 for i, s in enumerate(ranked) if s["id"] == fname), 1)
     return {"rank": rank, "total": len(ranked), "submission": next((s for s in ranked if s["id"] == fname), pending_entry)}
@@ -363,7 +433,13 @@ async def upload(team_name: str = Form(...), suno_url: str = Form(...)):
 
 @app.post("/api/clear")
 def clear():
-    save_db({"scenario": load_db()["scenario"], "submissions": []})
+    def _wipe(d):
+        for s in d.get("submissions", []):
+            p = Path(s.get("path", ""))
+            p.unlink(missing_ok=True)
+            p.with_suffix(".meta.json").unlink(missing_ok=True)
+        d["submissions"] = []
+    update_db(_wipe)
     return {"ok": True}
 
 
@@ -374,4 +450,6 @@ app.get("/dashboard.html")(lambda: FileResponse(str(STATIC_DIR / "dashboard.html
 app.mount("/", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
 if __name__ == "__main__":
+    print("Dashboard URL (use localhost for Suno playback): http://localhost:8000/dashboard.html")
+    print("Submit URL: http://localhost:8000/")
     uvicorn.run(app, host="0.0.0.0", port=8000)

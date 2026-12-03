@@ -9,5 +9,10 @@ venv/
 __pycache__/
 *.py[cod]
 
+# Editor & Runtime Uploads
+.vscode/
+data/uploads/
+
 # macOS System Files
 .DS_Store
+
