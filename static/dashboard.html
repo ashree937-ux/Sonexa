@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Exo+2:wght@400;500;600;700&family=Orbitron:wght@500;600;700;800&family=Oxanium:wght@500;600;700&display=swap" />
-  <link rel="stylesheet" href="/style.css?v=14" />
+  <link rel="stylesheet" href="/style.css?v=16" />
 </head>
 <body class="dash-body">
   <video class="bg-video" autoplay loop muted playsinline>
@@ -46,7 +46,7 @@
       </div>
     </div>
 
-    <!-- SLOT 2: Waveform Music Player (Score shown under Song Title) -->
+    <!-- SLOT 2: Waveform Music Player / Suno Embed Deck -->
     <div id="playerSection" class="panel top-slot-panel" style="display:none;">
       <div class="wire-player">
         <div class="wp-left">
@@ -66,12 +66,14 @@
 
           <div class="wp-wave" id="mcWave" title="Click to seek"></div>
 
+          <div id="mcEmbedBox" style="display:none;"></div>
+
           <div class="wp-controls" id="mcCtrls">
-            <button type="button" class="wp-ctrl-btn wp-skip" onclick="seekBy(-10)" title="Back 10s">↺10</button>
+            <button type="button" class="wp-ctrl-btn wp-skip" id="mcSkipBack" onclick="seekBy(-10)" title="Back 10s">↺10</button>
             <button type="button" class="wp-ctrl-btn" onclick="prevTrack()" title="Previous Track">⏮</button>
             <button type="button" class="wp-ctrl-btn wp-play-btn" id="mcPlayBtn" onclick="toggleCardPlay()" title="Play / Pause">▶</button>
             <button type="button" class="wp-ctrl-btn" onclick="nextTrack()" title="Next Track">⏭</button>
-            <button type="button" class="wp-ctrl-btn wp-skip" onclick="seekBy(10)" title="Forward 10s">10↻</button>
+            <button type="button" class="wp-ctrl-btn wp-skip" id="mcSkipFwd" onclick="seekBy(10)" title="Forward 10s">10↻</button>
           </div>
         </div>
 
@@ -79,7 +81,7 @@
       </div>
     </div>
 
-    <!-- LEADERBOARD: Fits all 10 teams on the single screen without scrolling -->
+    <!-- LEADERBOARD: Fits all 10 teams on the single screen with Play button -->
     <div class="panel board-panel">
       <div class="board-header">
         <h2 style="margin:0;">Leaderboard</h2>
@@ -87,9 +89,10 @@
       <table class="board-table">
         <thead>
           <tr>
-            <th>Rank</th>
-            <th>Team</th>
-            <th>Score</th>
+            <th style="width:12%; text-align:left;">Rank</th>
+            <th style="width:52%; text-align:left;">Team</th>
+            <th style="width:18%; text-align:right;">Score</th>
+            <th style="width:18%; text-align:right;">Play</th>
           </tr>
         </thead>
         <tbody id="tbody"></tbody>
@@ -97,6 +100,6 @@
     </div>
   </div>
 
-  <script src="/js/dashboard.js?v=14"></script>
+  <script src="/js/dashboard.js?v=16"></script>
 </body>
 </html>

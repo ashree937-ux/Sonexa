@@ -191,6 +191,13 @@ header {
   margin-bottom: 22px;
 }
 
+header > div {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
 h1 {
   font-family: var(--display);
   font-size: 28px;
@@ -264,6 +271,7 @@ h2 {
   padding: 6px 14px;
   font-size: 10px;
   border-radius: 4px;
+  white-space: nowrap;
 }
 
 .draw-window {
@@ -364,7 +372,7 @@ h2 {
 }
 
 .wp-left {
-  width: 155px;
+  width: 170px;
   flex-shrink: 0;
   display: flex;
   flex-direction: column;
@@ -407,6 +415,7 @@ h2 {
   min-width: 0;
   display: flex;
   flex-direction: column;
+  justify-content: center;
   gap: clamp(8px, 1.2vh, 12px);
 }
 
@@ -414,17 +423,20 @@ h2 {
   display: flex;
   align-items: center;
   gap: 10px;
+  width: 100%;
 }
 
 .wp-time {
   font-size: 11px;
   color: var(--muted);
-  width: 34px;
+  width: 36px;
   text-align: center;
+  flex-shrink: 0;
 }
 
 input[type="range"].mc-seek {
   flex: 1;
+  width: 100%;
   -webkit-appearance: none;
   appearance: none;
   height: 3px;
@@ -432,6 +444,7 @@ input[type="range"].mc-seek {
   border-radius: 999px;
   border: none;
   padding: 0;
+  outline: none;
   cursor: pointer;
 }
 
@@ -445,6 +458,7 @@ input[type="range"].mc-seek::-webkit-slider-thumb {
 }
 
 .wp-wave {
+  width: 100%;
   height: clamp(32px, 4.6vh, 42px);
   display: flex;
   align-items: flex-end;
@@ -475,11 +489,15 @@ input[type="range"].mc-seek::-webkit-slider-thumb {
   100% { transform: scaleY(1.06); }
 }
 
+#mcEmbedBox {
+  width: 100%;
+}
+
 .wp-controls {
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 22px;
+  gap: 20px;
 }
 
 .wp-ctrl-btn {
@@ -494,6 +512,7 @@ input[type="range"].mc-seek::-webkit-slider-thumb {
   letter-spacing: 0;
   text-transform: none;
   line-height: 1;
+  vertical-align: middle;
   cursor: pointer;
   transition: opacity 0.15s ease;
 }
@@ -511,7 +530,7 @@ input[type="range"].mc-seek::-webkit-slider-thumb {
 .wp-skip {
   font-size: 12px;
   font-weight: 600;
-  padding: 5px 6px;
+  padding: 5px 8px;
   border: 1px solid rgba(255, 255, 255, 0.32);
   border-radius: 999px;
 }
@@ -571,7 +590,7 @@ input[type="range"].mc-seek::-webkit-slider-thumb {
   }
 }
 
-/* --- 10-Team Natural Balanced Leaderboard Table --- */
+/* --- 10-Team Single-Screen Leaderboard Table --- */
 .board-table {
   width: 100%;
   table-layout: fixed;
@@ -580,26 +599,16 @@ input[type="range"].mc-seek::-webkit-slider-thumb {
 
 .board-table th,
 .board-table td {
-  width: 33.333%;
-  padding: clamp(6px, 1.05vh, 13px) 18px;
+  padding: clamp(6px, 1vh, 12px) 16px;
   border-bottom: 1px solid rgba(255, 255, 255, 0.14);
   vertical-align: middle;
-  font-size: clamp(13px, 1.7vh, 15.5px);
+  font-size: clamp(13px, 1.65vh, 15px);
 }
 
-.board-table th:nth-child(1),
-.board-table td:nth-child(1) {
-  text-align: left;
-}
-
-.board-table th:nth-child(2),
 .board-table td:nth-child(2) {
-  text-align: center;
-}
-
-.board-table th:nth-child(3),
-.board-table td:nth-child(3) {
-  text-align: right;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .board-table th {
@@ -651,7 +660,9 @@ label:first-of-type {
 }
 
 input[type="text"],
-input[type="file"] {
+input[type="url"],
+input[type="file"],
+textarea {
   width: 100%;
   background: var(--surface);
   color: #ffffff;
@@ -664,11 +675,14 @@ input[type="file"] {
   transition: border-color 0.15s, background-color 0.15s;
 }
 
-input::placeholder {
+input::placeholder,
+textarea::placeholder {
   color: rgba(255, 255, 255, 0.55);
 }
 
-input:focus {
+input[type="text"]:focus,
+input[type="url"]:focus,
+textarea:focus {
   border-color: var(--border-strong);
   background: rgba(4, 6, 10, 0.65);
 }

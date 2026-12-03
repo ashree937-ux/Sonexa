@@ -1,4 +1,4 @@
-import sys, re, json, time, random, asyncio, subprocess
+import sys, re, hashlib, json, time, random, asyncio, subprocess
 from pathlib import Path
 from fastapi import FastAPI, Form, HTTPException
 from fastapi.responses import FileResponse
@@ -21,129 +21,203 @@ DRAW_STATE = {"draw_id": int(time.time())}
 
 UUID_PATTERN = r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
 SONG_UUID_RE = re.compile(rf"/(?:song|embed)/({UUID_PATTERN})")
-CDN_MEDIA_RE = re.compile(rf"https://cdn[12]\.suno\.ai/({UUID_PATTERN})\.(?:mp3|m4a|mp4)")
+CDN_ANY_UUID_RE = re.compile(rf"cdn[12]\.suno\.ai/(?:image_(?:large_)?)?({UUID_PATTERN})")
+JSON_ID_UUID_RE = re.compile(rf'"(?:id|clip_id|song_id)"\s*:\s*"({UUID_PATTERN})"')
 RAW_UUID_RE = re.compile(rf"({UUID_PATTERN})")
+SHORT_CODE_RE = re.compile(r"suno\.com/s/([A-Za-z0-9_-]+)")
 
 UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
 
 
+def _is_valid_media_bytes(path: Path) -> tuple[bool, str]:
+    """Strictly verifies real audio container magic bytes so HTML/encrypted bytes are never treated as audio."""
+    if not path.exists() or path.stat().st_size < 25000:
+        return False, ""
+    head = path.read_bytes()[:64]
+    low = head.lstrip().lower()
+    if low.startswith((b"<!doctype", b"<html", b"<?xml", b"<error", b"{", b"[", b"<script", b"<!--")):
+        return False, ""
+
+    ext = ""
+    if head.startswith(b"ID3") or (len(head) >= 2 and head[0] == 0xFF and (head[1] & 0xE0) == 0xE0):
+        ext = ".mp3"
+    elif len(head) >= 8 and head[4:8] == b"ftyp":
+        ext = ".m4a"
+    elif head.startswith(b"OggS"):
+        ext = ".ogg"
+    elif head.startswith(b"RIFF") and len(head) >= 12 and head[8:12] == b"WAVE":
+        ext = ".wav"
+    elif head.startswith(b"fLaC"):
+        ext = ".flac"
+    else:
+        return False, ""
+
+    # Double-check decodability with native OS audio tool if present
+    import shutil
+    if shutil.which("afinfo"):
+        chk = subprocess.run(["afinfo", str(path)], capture_output=True)
+        if chk.returncode != 0:
+            return False, ""
+    elif shutil.which("ffprobe"):
+        chk = subprocess.run(["ffprobe", "-v", "error", str(path)], capture_output=True)
+        if chk.returncode != 0:
+            return False, ""
+
+    return True, ext
+
+
 def fetch_suno_track(suno_url: str, dest_path: Path) -> dict:
-    url = suno_url.strip()
+    raw_input = suno_url.strip()
+    url_m = re.search(r"https?://[^\s\"'<>]+", raw_input)
+    url = url_m.group(0) if url_m else raw_input
+
     if "/create" in url and not RAW_UUID_RE.search(url):
         raise RuntimeError("You pasted the suno.com/create workspace URL. Click 'Copy Link' on your specific song and paste that link.")
 
     song_title, song_desc, song_uid = "", "", None
-    m_url = SONG_UUID_RE.search(url) or CDN_MEDIA_RE.search(url) or RAW_UUID_RE.search(url)
+    m_url = SONG_UUID_RE.search(url) or CDN_ANY_UUID_RE.search(url) or RAW_UUID_RE.search(url)
     if m_url:
         song_uid = m_url.group(1)
 
-    html_body = ""
+    # 1. Resolve shortlinks & scrape page cleanly (no --compressed/-D flags)
+    unescaped = ""
     try:
         proc = subprocess.run(
             ["curl", "-sL", "-A", UA, "-w", "\nEFFECTIVE_URL:%{url_effective}", url],
             capture_output=True, text=True, timeout=20
         )
         out = proc.stdout or ""
-        html_body, _, effective_url = out.rpartition("EFFECTIVE_URL:")
+        unescaped = out.replace('\\"', '"').replace("\\/", "/").replace("\\n", "\n")
+        body_part, _, effective_url = unescaped.rpartition("EFFECTIVE_URL:")
 
-        if not song_uid and effective_url:
-            m_eff = SONG_UUID_RE.search(effective_url) or RAW_UUID_RE.search(effective_url)
-            if m_eff:
-                song_uid = m_eff.group(1)
+        if not song_uid:
+            for pattern in (SONG_UUID_RE, CDN_ANY_UUID_RE, JSON_ID_UUID_RE, RAW_UUID_RE):
+                m = pattern.search(effective_url) or pattern.search(body_part)
+                if m:
+                    song_uid = m.group(1)
+                    break
 
-        if not song_uid and html_body:
-            m_html = CDN_MEDIA_RE.search(html_body) or SONG_UUID_RE.search(html_body)
-            if m_html:
-                song_uid = m_html.group(1)
-
-        og_title = re.search(r'<meta[^>]+property=["\']og:title["\'][^>]+content=["\']([^"\']+)["\']', html_body, re.I)
+        og_title = re.search(r'<meta[^>]+property=["\']og:title["\'][^>]+content=["\']([^"\']+)["\']', unescaped, re.I)
         if og_title:
             song_title = og_title.group(1).replace(" | Suno", "").strip()
 
-        og_desc = re.search(r'<meta[^>]+(?:property=["\']og:description["\']|name=["\']description["\'])[^>]+content=["\']([^"\']+)["\']', html_body, re.I)
+        og_desc = re.search(r'<meta[^>]+(?:property=["\']og:description["\']|name=["\']description["\'])[^>]+content=["\']([^"\']+)["\']', unescaped, re.I)
         if og_desc:
             song_desc = og_desc.group(1).strip()
     except Exception as e:
         print(f"[SUNO RESOLVE WARNING] {e}")
 
-    if not song_uid:
-        raise RuntimeError("Could not find a valid Suno song ID in that link. Make sure you copied the song's Share link.")
+    short_m = SHORT_CODE_RE.search(url)
+    if not song_uid and short_m:
+        song_uid = short_m.group(1)
+    elif not song_uid:
+        song_uid = hashlib.sha256(url.encode()).hexdigest()[:12]
+
+    is_uuid = bool(RAW_UUID_RE.fullmatch(song_uid))
+    embed_url = f"https://suno.com/embed/{song_uid}" if is_uuid else url
+    clip_api_audio_urls = []
+    style_tags, lyrics_text = "", ""
+
+    # 2. Query Suno's clip API for exact title, style tags, full lyrics, and audio_url
+    if is_uuid:
+        try:
+            proc_api = subprocess.run(
+                ["curl", "-sL", "-A", UA, f"https://studio-api.prod.suno.com/api/clip/{song_uid}"],
+                capture_output=True, text=True, timeout=15
+            )
+            clip_json = json.loads(proc_api.stdout or "{}")
+            if isinstance(clip_json, dict) and clip_json.get("id"):
+                if clip_json.get("title"):
+                    song_title = clip_json["title"].strip()
+                meta = clip_json.get("metadata") or {}
+                style_tags = str(meta.get("tags") or meta.get("gpt_description_prompt") or "").strip()
+                lyrics_text = str(meta.get("prompt") or "").strip()
+                if clip_json.get("audio_url"):
+                    clip_api_audio_urls.append(clip_json["audio_url"])
+        except Exception:
+            pass
+
+        try:
+            proc_emb = subprocess.run(["curl", "-sL", "-A", UA, embed_url], capture_output=True, text=True, timeout=15)
+            emb_out = proc_emb.stdout or ""
+            unescaped += "\n" + emb_out.replace('\\"', '"').replace("\\/", "/").replace("\\n", "\n")
+        except Exception:
+            pass
+
+    if not song_title:
+        t_m = re.search(r'"title"\s*:\s*"([^"]{2,120})"', unescaped)
+        if t_m:
+            song_title = t_m.group(1).strip()
+
+    if not style_tags:
+        tags_list = re.findall(r'"(?:tags|display_tags|gpt_description_prompt)"\s*:\s*"([^"]{2,400})"', unescaped)
+        style_tags = " | ".join(dict.fromkeys(t.strip() for t in tags_list if t.strip()))[:600]
+    if not lyrics_text:
+        lyrics_list = re.findall(r'"prompt"\s*:\s*"([^"]{5,3000})"', unescaped)
+        lyrics_text = "\n".join(dict.fromkeys(l.strip() for l in lyrics_list if l.strip()))[:2500]
 
     title = song_title or f"Suno {song_uid[:8]}"
-    embed_url = f"https://suno.com/embed/{song_uid}"
+    print(f"[SUNO FETCH] ID={song_uid} | Title='{title}' | Style='{style_tags[:70]}' | Lyrics={len(lyrics_text)} chars")
 
-    # Fetch embed page as well and unescape Next.js RSC payload quotes (\" -> ")
-    embed_text = ""
-    try:
-        proc_emb = subprocess.run(["curl", "-sL", "-A", UA, embed_url], capture_output=True, text=True, timeout=15)
-        embed_text = proc_emb.stdout or ""
-    except Exception:
-        pass
+    # Save sidecar metadata so analyzer can always fall back cleanly if audio fails
+    meta_payload = {
+        "suno_temp_meta": True,
+        "uuid": song_uid,
+        "url": url,
+        "title": title,
+        "style_tags": style_tags or song_desc or title,
+        "description": song_desc or title,
+        "lyrics": lyrics_text,
+    }
+    meta_sidecar = dest_path.with_suffix(".meta.json")
+    meta_sidecar.write_text(json.dumps(meta_payload, indent=2), encoding="utf-8")
 
-    unescaped = (html_body + "\n" + embed_text).replace('\\"', '"').replace("\\/", "/").replace("\\n", "\n")
-
-    # Extract style tags, user prompt, and full lyrics from the unescaped Next.js payload
-    tags_list = re.findall(r'"(?:tags|display_tags|gpt_description_prompt)"\s*:\s*"([^"]{2,400})"', unescaped)
-    lyrics_list = re.findall(r'"prompt"\s*:\s*"([^"]{5,3000})"', unescaped)
-    style_tags = " | ".join(dict.fromkeys(t.strip() for t in tags_list if t.strip()))[:600]
-    lyrics_text = "\n".join(dict.fromkeys(l.strip() for l in lyrics_list if l.strip()))[:2500]
-
-    print(f"[SUNO FETCH] UUID={song_uid} | Title='{title}' | Style='{style_tags[:80]}'")
-
-    # 1. Try downloading direct audio/video media stream (CloudFront / Suno CDN)
+    # 3. Try downloading direct playable audio stream & validate real audio headers
     candidates = []
     seen_urls = set()
 
     def add_candidate(u: str) -> None:
         u = u.strip()
-        if not u or u in seen_urls or "sil-100.mp3" in u or "/forbidden" in u:
+        if not u or u in seen_urls or "sil-100.mp3" in u or "/forbidden" in u or "m4a-opus" in u:
             return
         seen_urls.add(u)
         candidates.append(u)
 
-    for meta_url in re.findall(rf'https://[^\s"\'<>]*{re.escape(song_uid)}[^\s"\'<>]*\.(?:mp3|m4a|mp4|wav|aac|ogg)(?:\?[^\s"\'<>]*)?', unescaped, re.I):
+    for u in clip_api_audio_urls:
+        add_candidate(u)
+    if is_uuid:
+        for meta_url in re.findall(rf'https://[^\s"\'<>]*{re.escape(song_uid)}[^\s"\'<>]*\.(?:mp3|m4a|wav|aac|ogg)(?:\?[^\s"\'<>]*)?', unescaped, re.I):
+            add_candidate(meta_url)
+    for meta_url in re.findall(r'"audio_url"\s*:\s*"(https://[^"]+)"', unescaped):
         add_candidate(meta_url)
-    for meta_url in re.findall(r'"(?:audio_url|video_url)"\s*:\s*"(https://[^"]+)"', unescaped):
+    for meta_url in re.findall(r'<meta[^>]+property=["\']og:audio["\'][^>]+content=["\']([^"\']+)["\']', unescaped, re.I):
         add_candidate(meta_url)
-    for meta_url in re.findall(r'<meta[^>]+property=["\']og:(?:audio|video)["\'][^>]+content=["\']([^"\']+)["\']', unescaped, re.I):
-        add_candidate(meta_url)
-    for ext in ("m4a", "mp3", "mp4"):
-        for host in ("cdn1.suno.ai", "cdn2.suno.ai"):
-            add_candidate(f"https://{host}/{song_uid}.{ext}")
-    add_candidate(f"https://audiopipe.suno.ai/?item_id={song_uid}")
+    if is_uuid:
+        for ext in ("mp3", "m4a"):
+            for host in ("cdn1.suno.ai", "cdn2.suno.ai"):
+                add_candidate(f"https://{host}/{song_uid}.{ext}")
 
     for cdn_url in candidates:
         try:
             subprocess.run(
-                ["curl", "-sL", "-A", UA, "-H", "Referer: https://suno.com/", "-H", "Origin: https://suno.com", "-o", str(dest_path), cdn_url],
+                ["curl", "-sLf", "-A", UA, "-H", "Referer: https://suno.com/", "-o", str(dest_path), cdn_url],
                 check=True, timeout=18
             )
-            if dest_path.exists() and dest_path.stat().st_size > 25000:
-                head = dest_path.read_bytes()[:64].lstrip()
-                if not head.startswith((b"<?xml", b"<!DOCTYPE", b"<html", b"<Error", b"{")):
-                    ext = Path(cdn_url.split("?")[0]).suffix.lower()
-                    if ext not in (".mp3", ".m4a", ".mp4", ".wav", ".aac", ".ogg"):
-                        ext = dest_path.suffix
-                    final_path = dest_path.with_suffix(ext) if ext != dest_path.suffix else dest_path
-                    if final_path != dest_path:
-                        dest_path.replace(final_path)
-                    print(f"[SUNO FETCH] Downloaded {final_path.stat().st_size} bytes from {cdn_url}")
-                    return {"title": title, "embed_url": embed_url, "is_audio": True, "path": final_path}
+            valid, real_ext = _is_valid_media_bytes(dest_path)
+            if valid:
+                final_path = dest_path.with_suffix(real_ext) if real_ext != dest_path.suffix else dest_path
+                if final_path != dest_path:
+                    dest_path.replace(final_path)
+                    meta_sidecar.replace(final_path.with_suffix(".meta.json"))
+                print(f"[SUNO AUDIO OK] {final_path.stat().st_size} bytes ({real_ext}) from {cdn_url}")
+                return {"title": title, "embed_url": embed_url, "suno_url": url, "is_audio": True, "path": final_path}
         except Exception:
             continue
 
-    # 2. Save rich unescaped Suno metadata (Title, Style/Instrumentation Tags, Full Lyrics, Description) for Gemini
-    meta_payload = {
-        "suno_temp_meta": True,
-        "uuid": song_uid,
-        "title": title,
-        "style_tags": style_tags or song_desc,
-        "description": song_desc,
-        "lyrics": lyrics_text,
-    }
+    # 4. Fallback to Suno Embed Player + Metadata evaluation when CDN refuses unencrypted audio
     dest_path.write_text(json.dumps(meta_payload, indent=2), encoding="utf-8")
-    print(f"[SUNO METADATA EXTRACTED] Title='{title}' | Tags={len(style_tags)} chars | Lyrics={len(lyrics_text)} chars")
-    return {"title": title, "embed_url": embed_url, "is_audio": False, "path": dest_path}
+    print(f"[SUNO EMBED MODE] Using Suno Embed Player & metadata evaluation for '{title}'")
+    return {"title": title, "embed_url": embed_url, "suno_url": url, "is_audio": False, "path": dest_path}
 
 
 def load_db():
@@ -231,6 +305,7 @@ async def upload(team_name: str = Form(...), suno_url: str = Form(...)):
         "title": "Suno Track",
         "url": "",
         "embed_url": "",
+        "suno_url": clean_url,
         "time": time.time(),
         "status": "evaluating",
         "category": "Evaluating",
@@ -252,6 +327,7 @@ async def upload(team_name: str = Form(...), suno_url: str = Form(...)):
                     title=track_info["title"],
                     url=f"/uploads/{actual_path.name}" if track_info["is_audio"] else "",
                     embed_url=track_info["embed_url"],
+                    suno_url=track_info["suno_url"],
                 )
                 break
         save_db(db)
@@ -262,6 +338,7 @@ async def upload(team_name: str = Form(...), suno_url: str = Form(...)):
         save_db(db)
         fpath.unlink(missing_ok=True)
         actual_path.unlink(missing_ok=True)
+        actual_path.with_suffix(".meta.json").unlink(missing_ok=True)
         raise HTTPException(400, str(e))
 
     db = load_db()
@@ -272,6 +349,7 @@ async def upload(team_name: str = Form(...), suno_url: str = Form(...)):
                 title=track_info["title"],
                 url=f"/uploads/{actual_path.name}" if track_info["is_audio"] else "",
                 embed_url=track_info["embed_url"],
+                suno_url=track_info["suno_url"],
                 status="completed",
                 **res,
             )

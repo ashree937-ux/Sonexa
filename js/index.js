@@ -183,9 +183,11 @@ form.onsubmit = async (e) => {
   try {
     const fd = new FormData(form);
     const res = await fetch('/api/upload', { method: 'POST', body: fd });
-    const d = await res.json();
+    const raw = await res.text();
+    let d = {};
+    try { d = JSON.parse(raw); } catch (_) {}
     if (!res.ok) {
-      const msg = Array.isArray(d.detail) ? d.detail.map(x => x.msg).join(', ') : (d.detail || 'Upload error');
+      const msg = Array.isArray(d.detail) ? d.detail.map(x => x.msg).join(', ') : (d.detail || raw || `Upload failed (HTTP ${res.status})`);
       throw new Error(msg);
     }
 

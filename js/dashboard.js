@@ -1,11 +1,8 @@
 const LIST_KEY = 'sonexa_cached_list';
 const IDX_KEY = 'sonexa_cur_idx';
 const EVAL_WORDS = ['LOADING...', 'ANALYZING...', 'EVALUATING...', 'SCORING...'];
-const WAVE_HEIGHTS = [
-  24, 42, 68, 52, 34, 22, 48, 76, 62, 38, 28, 56, 84, 60, 36, 26,
-  50, 74, 88, 64, 40, 24, 46, 72, 58, 32, 22, 54, 82, 94, 70, 44,
-  30, 52, 78, 60, 34, 24, 48, 86, 66, 42, 60, 36
-];
+
+localStorage.removeItem('sonexa_started');
 
 let playlist = JSON.parse(localStorage.getItem(LIST_KEY) || '[]');
 let curIdx = parseInt(localStorage.getItem(IDX_KEY) || '0', 10) || 0;
@@ -17,27 +14,16 @@ const mcPlayBtn = document.getElementById('mcPlayBtn');
 const mcSeek = document.getElementById('mcSeek');
 const mcWave = document.getElementById('mcWave');
 
-if (mcWave) {
-  mcWave.innerHTML = WAVE_HEIGHTS
-    .map((h, idx) => `<span class="wp-bar" style="height:${h}%; animation-delay:${(idx % 8) * 90}ms;"></span>`)
-    .join('');
-
+if (mcWave && !mcWave.children.length) {
+  const heights = [28, 45, 62, 38, 80, 54, 92, 66, 40, 74, 88, 50, 96, 60, 42, 78, 64, 90, 48, 70, 84, 52, 94, 58, 36, 76, 68, 86, 44, 72, 60, 40];
+  mcWave.innerHTML = heights.map(h => `<div class="wp-bar" style="height:${h}%"></div>`).join('');
   mcWave.onclick = (e) => {
     if (!mcAudio.duration) return;
     const rect = mcWave.getBoundingClientRect();
-    const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
-    mcAudio.currentTime = ratio * mcAudio.duration;
-    updateWaveformProgress();
+    const pct = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+    mcAudio.currentTime = pct * mcAudio.duration;
   };
 }
-
-const esc = (s) => String(s).replace(/[&<>"']/g, (c) => (
-  { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]
-));
-
-const formatTime = (s) => (!Number.isFinite(s) || s < 0)
-  ? '0:00'
-  : `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 
 function enterGame() {
   const intro = document.getElementById('introScreen');
@@ -47,6 +33,8 @@ function enterGame() {
   load();
 }
 window.enterGame = enterGame;
+
+const formatTime = (s) => (!Number.isFinite(s) || s < 0) ? '0:00' : `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 
 function playTick(freq = 180, dur = 0.018) {
   try {
@@ -73,160 +61,195 @@ function getScoreStatus(item) {
   return item.scores.total;
 }
 
-function updateWaveformProgress() {
+function updateWaveProgress(pct) {
   if (!mcWave) return;
-  const bars = mcWave.children;
-  const pct = mcAudio.duration > 0 ? mcAudio.currentTime / mcAudio.duration : 0;
-  const activeCount = Math.round(pct * bars.length);
-  for (let i = 0; i < bars.length; i++) {
-    bars[i].classList.toggle('played', i < activeCount);
-  }
-}
-
-function setPlayUI(playing) {
-  if (mcDisc) mcDisc.classList.toggle('spinning', playing);
-  if (mcWave) mcWave.classList.toggle('playing', playing);
-  if (mcPlayBtn) mcPlayBtn.textContent = playing ? '❚❚' : '▶';
+  const bars = mcWave.querySelectorAll('.wp-bar');
+  const activeCount = Math.round((pct / 100) * bars.length);
+  bars.forEach((b, idx) => b.classList.toggle('played', idx < activeCount));
 }
 
 function updateTopSlotAndPlayer() {
   const scenSec = document.getElementById('scenarioSection');
   const playSec = document.getElementById('playerSection');
+  const embedBox = document.getElementById('mcEmbedBox');
+  const progRow = document.getElementById('mcProgRow');
+  const skipBack = document.getElementById('mcSkipBack');
+  const skipFwd = document.getElementById('mcSkipFwd');
 
   if (!playlist.length) {
     if (scenSec) scenSec.style.display = 'block';
     if (playSec) playSec.style.display = 'none';
-    mcAudio.pause();
     mcAudio.removeAttribute('src');
     mcAudio.removeAttribute('data-id');
-    mcAudio.removeAttribute('data-src');
-    setPlayUI(false);
-    updateWaveformProgress();
+    mcDisc.classList.remove('spinning');
+    if (mcWave) mcWave.classList.remove('playing');
+    mcPlayBtn.textContent = '▶';
+    if (embedBox) { embedBox.style.display = 'none'; embedBox.innerHTML = ''; embedBox.removeAttribute('data-id'); }
     return;
   }
 
   if (scenSec) scenSec.style.display = 'none';
   if (playSec) playSec.style.display = 'block';
 
-  if (curIdx >= playlist.length || curIdx < 0) curIdx = 0;
+  if (curIdx >= playlist.length) curIdx = 0;
   localStorage.setItem(IDX_KEY, String(curIdx));
   const item = playlist[curIdx];
 
-  const titleEl = document.getElementById('mcTitle');
-  titleEl.textContent = item.title || 'Untitled';
-  titleEl.title = item.title || '';
+  document.getElementById('mcTitle').textContent = `${item.team} — ${item.title}`;
   document.getElementById('mcScore').textContent = `Score: ${getScoreStatus(item)}`;
 
-  if (mcPlayBtn) {
-    mcPlayBtn.disabled = !item.url;
-    mcPlayBtn.title = item.url ? 'Play / Pause' : 'Audio stream unavailable';
-  }
-
   if (item.url) {
-    if (mcAudio.getAttribute('data-id') !== item.id || mcAudio.getAttribute('data-src') !== item.url) {
-      const wasPlaying = !mcAudio.paused;
+    if (embedBox) { embedBox.style.display = 'none'; embedBox.innerHTML = ''; embedBox.removeAttribute('data-id'); }
+    if (progRow) progRow.style.display = 'flex';
+    if (mcWave) mcWave.style.display = 'flex';
+    if (skipBack) skipBack.style.display = 'inline-block';
+    if (skipFwd) skipFwd.style.display = 'inline-block';
+    mcPlayBtn.style.display = 'inline-block';
+    if (mcAudio.getAttribute('data-id') !== item.id) {
       mcAudio.src = item.url;
       mcAudio.setAttribute('data-id', item.id);
-      mcAudio.setAttribute('data-src', item.url);
-      if (mcSeek) mcSeek.value = 0;
+      mcSeek.value = 0;
+      updateWaveProgress(0);
       document.getElementById('mcCur').textContent = '0:00';
       document.getElementById('mcDur').textContent = '0:00';
-      updateWaveformProgress();
-      if (wasPlaying) {
-        mcAudio.play().then(() => setPlayUI(true)).catch(() => setPlayUI(false));
-      } else {
-        setPlayUI(false);
+    }
+  } else if (item.embed_url) {
+    if (!mcAudio.paused) mcAudio.pause();
+    mcDisc.classList.remove('spinning');
+    if (progRow) progRow.style.display = 'none';
+    if (mcWave) mcWave.style.display = 'none';
+    if (skipBack) skipBack.style.display = 'none';
+    if (skipFwd) skipFwd.style.display = 'none';
+    mcPlayBtn.style.display = 'none';
+    if (embedBox) {
+      embedBox.style.display = 'block';
+      if (embedBox.getAttribute('data-id') !== item.id) {
+        embedBox.setAttribute('data-id', item.id);
+        embedBox.innerHTML = `<iframe src="${item.embed_url}" width="100%" height="118" frameborder="0" allow="autoplay; encrypted-media" style="border-radius:6px; border:1px solid rgba(255,255,255,0.2);"></iframe>`;
       }
     }
-  } else {
-    mcAudio.pause();
-    mcAudio.removeAttribute('src');
-    mcAudio.removeAttribute('data-id');
-    mcAudio.removeAttribute('data-src');
-    if (mcSeek) mcSeek.value = 0;
-    document.getElementById('mcCur').textContent = '0:00';
-    document.getElementById('mcDur').textContent = '0:00';
-    setPlayUI(false);
-    updateWaveformProgress();
   }
 }
+
+function playTeamIndex(idx) {
+  if (!playlist.length || idx < 0 || idx >= playlist.length) return;
+  const isSame = (curIdx === idx);
+  curIdx = idx;
+  updateTopSlotAndPlayer();
+
+  const item = playlist[curIdx];
+  if (item && item.url) {
+    if (isSame && !mcAudio.paused) {
+      mcAudio.pause();
+      mcDisc.classList.remove('spinning');
+      if (mcWave) mcWave.classList.remove('playing');
+      mcPlayBtn.textContent = '▶';
+    } else {
+      mcAudio.play().catch(() => {});
+      mcDisc.classList.add('spinning');
+      if (mcWave) mcWave.classList.add('playing');
+      mcPlayBtn.textContent = '❚❚';
+    }
+  } else if (item && item.embed_url) {
+    const playSec = document.getElementById('playerSection');
+    if (playSec) playSec.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }
+  renderTable();
+}
+window.playTeamIndex = playTeamIndex;
 
 function toggleCardPlay() {
   if (!playlist.length) return;
-  const item = playlist[curIdx];
-  if (!item || !item.url) return;
+  playTeamIndex(curIdx);
+}
+window.toggleCardPlay = toggleCardPlay;
 
-  if (mcAudio.paused) {
-    mcAudio.play().then(() => setPlayUI(true)).catch(() => setPlayUI(false));
-  } else {
-    mcAudio.pause();
-    setPlayUI(false);
+function seekBy(sec) {
+  if (mcAudio && mcAudio.duration > 0) {
+    mcAudio.currentTime = Math.max(0, Math.min(mcAudio.duration, mcAudio.currentTime + sec));
   }
 }
-
-function seekBy(deltaSec) {
-  if (!mcAudio.duration) return;
-  mcAudio.currentTime = Math.max(0, Math.min(mcAudio.duration, mcAudio.currentTime + deltaSec));
-  updateWaveformProgress();
-}
-
-function selectTrack(idx) {
-  if (!playlist.length) return;
-  curIdx = idx;
-  updateTopSlotAndPlayer();
-  renderTable();
-}
+window.seekBy = seekBy;
 
 function nextTrack() {
   if (!playlist.length) return;
-  selectTrack((curIdx + 1) % playlist.length);
+  const wasPlaying = !mcAudio.paused;
+  curIdx = (curIdx + 1) % playlist.length;
+  updateTopSlotAndPlayer();
+  if (wasPlaying && playlist[curIdx].url) {
+    mcAudio.play().catch(() => {});
+    mcDisc.classList.add('spinning');
+    if (mcWave) mcWave.classList.add('playing');
+    mcPlayBtn.textContent = '❚❚';
+  }
+  renderTable();
 }
+window.nextTrack = nextTrack;
 
 function prevTrack() {
   if (!playlist.length) return;
-  selectTrack((curIdx - 1 + playlist.length) % playlist.length);
+  const wasPlaying = !mcAudio.paused;
+  curIdx = (curIdx - 1 + playlist.length) % playlist.length;
+  updateTopSlotAndPlayer();
+  if (wasPlaying && playlist[curIdx].url) {
+    mcAudio.play().catch(() => {});
+    mcDisc.classList.add('spinning');
+    if (mcWave) mcWave.classList.add('playing');
+    mcPlayBtn.textContent = '❚❚';
+  }
+  renderTable();
 }
+window.prevTrack = prevTrack;
 
 mcAudio.ontimeupdate = () => {
   document.getElementById('mcCur').textContent = formatTime(mcAudio.currentTime);
   document.getElementById('mcDur').textContent = formatTime(mcAudio.duration);
-  if (mcAudio.duration > 0 && mcSeek) mcSeek.value = (mcAudio.currentTime / mcAudio.duration) * 100;
-  updateWaveformProgress();
+  if (mcAudio.duration > 0) {
+    const pct = (mcAudio.currentTime / mcAudio.duration) * 100;
+    mcSeek.value = pct;
+    updateWaveProgress(pct);
+  }
 };
 
-mcAudio.onloadedmetadata = () => {
-  document.getElementById('mcDur').textContent = formatTime(mcAudio.duration);
+mcAudio.onended = () => {
+  mcDisc.classList.remove('spinning');
+  if (mcWave) mcWave.classList.remove('playing');
+  mcPlayBtn.textContent = '▶';
+  renderTable();
 };
 
-mcAudio.onended = () => setPlayUI(false);
-mcAudio.onerror = () => setPlayUI(false);
-
-if (mcSeek) {
-  mcSeek.oninput = () => {
-    if (mcAudio.duration > 0) {
-      mcAudio.currentTime = (mcSeek.value / 100) * mcAudio.duration;
-      updateWaveformProgress();
-    }
-  };
-}
+mcSeek.oninput = () => {
+  if (mcAudio.duration > 0) {
+    mcAudio.currentTime = (mcSeek.value / 100) * mcAudio.duration;
+    updateWaveProgress(mcSeek.value);
+  }
+};
 
 function renderTable() {
   const tb = document.getElementById('tbody');
+  if (!tb) return;
 
-  tb.innerHTML = playlist.length ? playlist.map((x, i) => `
-    <tr class="${i === 0 ? 'top' : ''} ${i === curIdx ? 'active-row' : ''}" onclick="selectTrack(${i})" style="cursor:pointer;">
-      <td class="mono muted">${String(i + 1).padStart(2, '0')}</td>
-      <td style="font-weight:600;">${esc(x.team)}</td>
-      <td class="mono" style="font-weight:700;">${getScoreStatus(x)}</td>
-    </tr>`).join('') : '<tr><td colspan="3" class="muted" style="text-align:center; padding:24px;">Waiting for teams to submit their tracks...</td></tr>';
+  tb.innerHTML = playlist.length ? playlist.map((x, i) => {
+    const isThisPlaying = (i === curIdx && !mcAudio.paused && Boolean(x.url));
+    const btnLabel = isThisPlaying ? '❚❚ Pause' : (i === curIdx && !x.url ? 'Active' : '▶ Play');
+    return `
+      <tr class="${i === 0 ? 'top' : ''} ${i === curIdx ? 'active-row' : ''}">
+        <td class="mono muted" style="text-align:left;">${String(i + 1).padStart(2, '0')}</td>
+        <td style="font-weight:600; text-align:left;">${x.team} <span class="muted" style="font-weight:400; font-size:12px;">— ${x.title}</span></td>
+        <td class="mono" style="font-weight:700; text-align:right;">${getScoreStatus(x)}</td>
+        <td style="text-align:right;">
+          <button type="button" class="spin-inline-btn" onclick="playTeamIndex(${i})" style="padding:4px 12px; font-size:10px;">
+            ${btnLabel}
+          </button>
+        </td>
+      </tr>`;
+  }).join('') : '<tr><td colspan="4" class="muted" style="text-align:center; padding:24px;">Waiting for teams to submit their tracks...</td></tr>';
 }
 
 async function load() {
   if (isDrawing) return;
   try {
-    const res = await fetch('/api/state');
-    if (!res.ok) return;
-    const d = await res.json();
+    const d = await (await fetch('/api/state')).json();
     const scenTxt = document.getElementById('dashScenarioText');
     if (scenTxt && d.scenario) scenTxt.textContent = d.scenario;
 
@@ -251,7 +274,7 @@ updateTopSlotAndPlayer();
 renderTable();
 load();
 setInterval(load, 1000);
-setInterval(() => { if (!isDrawing) { updateTopSlotAndPlayer(); renderTable(); } }, 400);
+setInterval(() => { if (!isDrawing) { updateTopSlotAndPlayer(); renderTable(); } }, 500);
 
 async function runLuckyDraw() {
   if (isDrawing) return;
@@ -267,7 +290,6 @@ async function runLuckyDraw() {
     if (status) { status.classList.remove('live'); status.textContent = 'ROLLING...'; }
 
     const res = await fetch('/api/draw-scenario', { method: 'POST' });
-    if (!res.ok) throw new Error('Scenario draw failed');
     const { pool, selected } = await res.json();
 
     for (let i = 0; i < 16; i++) {
@@ -286,11 +308,7 @@ async function runLuckyDraw() {
 
     if (txt) txt.textContent = selected;
     playTick(520, 0.08);
-    if (win) { win.classList.remove('playing'); win.classList.add('locked'); }
-    if (status) { status.textContent = 'LOCKED'; status.classList.add('live'); }
-  } catch (e) {
-    console.error(e);
-    if (win) { win.classList.remove('playing'); win.classList.add('locked'); }
+    if (win) win.classList.replace('playing', 'locked');
     if (status) { status.textContent = 'LOCKED'; status.classList.add('live'); }
   } finally {
     if (btn) { btn.disabled = false; btn.textContent = 'Start Spinning'; }
