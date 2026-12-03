@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Exo+2:wght@400;500;600;700&family=Orbitron:wght@500;600;700;800&family=Oxanium:wght@500;600;700&display=swap" />
-  <link rel="stylesheet" href="/style.css?v=19" />
+  <link rel="stylesheet" href="/style.css?v=21" />
 </head>
 <body>
   <video class="bg-video" autoplay loop muted playsinline>
@@ -41,6 +41,9 @@
         <label>Suno AI Song Link</label>
         <input type="text" name="suno_url" placeholder="https://suno.com/s/... or https://suno.com/song/..." required />
 
+        <label>Audio File <span style="opacity:0.65; font-weight:400;">(Optional .mp3/.wav/.m4a for guaranteed Linux/stage playback)</span></label>
+        <input type="file" name="audio_file" accept=".mp3,.wav,.m4a,.ogg,.flac,.aac,audio/*" />
+
         <button type="submit" id="btn" style="width:100%; margin-top:18px;">Submit Track</button>
       </form>
     </div>
@@ -48,6 +51,6 @@
     <div id="result" class="panel" style="display:none;"></div>
   </div>
 
-  <script src="/js/index.js?v=14"></script>
+  <script src="/js/index.js?v=15"></script>
 </body>
 </html>

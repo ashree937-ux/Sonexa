@@ -6,6 +6,7 @@ const EVAL_WORDS = ['LOADING...', 'ANALYZING...', 'EVALUATING...', 'SCORING...']
 const form = document.getElementById('form');
 const teamInput = form.querySelector('input[name="team_name"]');
 const urlInput = form.querySelector('input[name="suno_url"]');
+const fileInput = form.querySelector('input[name="audio_file"]');
 const btn = document.getElementById('btn');
 const box = document.getElementById('result');
 
@@ -78,6 +79,7 @@ function renderResult(sub, rank, total) {
 function setLocked(locked) {
   teamInput.readOnly = locked;
   urlInput.readOnly = locked;
+  if (fileInput) fileInput.disabled = locked;
   btn.disabled = locked;
   if (!isSubmitting) {
     btn.textContent = locked ? 'Track Submitted (Locked)' : 'Submit Track';

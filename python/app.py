@@ -1,6 +1,7 @@
-import sys, re, hashlib, json, time, random, asyncio, subprocess, threading
+import sys, re, hashlib, json, time, random, asyncio, subprocess, threading, urllib.request
 from pathlib import Path
-from fastapi import FastAPI, Form, HTTPException
+from typing import Optional
+from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 import uvicorn
@@ -24,7 +25,46 @@ UUID_RE = r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA
 SONG_UUID_RE = re.compile(rf"/(?:song|embed)/({UUID_RE})")
 ANY_UUID_RE = re.compile(rf"({UUID_RE})")
 SHORT_CODE_RE = re.compile(r"suno\.com/s/([A-Za-z0-9_-]+)")
-UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+AUDIO_EXTS = {".mp3", ".m4a", ".mp4", ".wav", ".ogg", ".flac", ".aac"}
+UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+
+
+def _http_get(url: str, timeout: int = 18) -> tuple[bytes, str]:
+    """Fetch bytes + final URL cleanly via stdlib urllib (works on any Linux/macOS setup without curl)."""
+    req = urllib.request.Request(url, headers={"User-Agent": UA, "Referer": "https://suno.com/"})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return resp.read(), resp.geturl()
+    except Exception:
+        proc = subprocess.run(
+            ["curl", "-sL", "-A", UA, "-H", "Referer: https://suno.com/", "-w", "\nEFFECTIVE_URL:%{url_effective}", url],
+            capture_output=True, timeout=timeout,
+        )
+        raw = proc.stdout or b""
+        body, _, eff = raw.rpartition(b"EFFECTIVE_URL:")
+        return body, eff.decode("utf-8", errors="ignore").strip() or url
+
+
+def _is_valid_audio_bytes(data: bytes) -> bool:
+    if len(data) < 4096:
+        return False
+    head = data[:64]
+    if head.lstrip().lower().startswith((b"<!doctype", b"<html", b"<?xml", b"<error", b"{", b"[")):
+        return False
+    return (
+        head.startswith((b"ID3", b"OggS", b"fLaC"))
+        or (head[0] == 0xFF and (head[1] & 0xE0) == 0xE0)
+        or (len(head) >= 8 and head[4:8] == b"ftyp")
+        or (head[:4] == b"RIFF" and len(head) >= 12 and head[8:12] == b"WAVE")
+    )
+
+
+def _is_valid_image_bytes(data: bytes) -> bool:
+    return len(data) > 500 and (
+        data.startswith(b"\xff\xd8\xff")
+        or data.startswith(b"\x89PNG\r\n\x1a\n")
+        or (data.startswith(b"RIFF") and b"WEBP" in data[:16])
+    )
 
 
 def fetch_suno_track(suno_url: str, dest_path: Path) -> dict:
@@ -37,29 +77,28 @@ def fetch_suno_track(suno_url: str, dest_path: Path) -> dict:
 
     m_init = SONG_UUID_RE.search(url) or ANY_UUID_RE.search(url)
     song_uid = m_init.group(1) if m_init else None
-    song_title, song_desc, unescaped = "", "", ""
+    song_title, song_desc, image_url, audio_dl_url, unescaped = "", "", "", "", ""
 
     try:
-        proc = subprocess.run(
-            ["curl", "-sL", "-A", UA, "-w", "\nEFFECTIVE_URL:%{url_effective}", url],
-            capture_output=True, text=True, timeout=20,
-        )
-        unescaped = (proc.stdout or "").replace('\\"', '"').replace("\\/", "/").replace("\\n", "\n")
-        body_part, _, effective_url = unescaped.rpartition("EFFECTIVE_URL:")
+        raw_bytes, effective_url = _http_get(url, timeout=20)
+        unescaped = raw_bytes.decode("utf-8", errors="ignore").replace('\\"', '"').replace("\\/", "/").replace("\\n", "\n")
 
         if not song_uid:
             for pattern in (SONG_UUID_RE, ANY_UUID_RE):
-                m = pattern.search(effective_url) or pattern.search(body_part)
+                m = pattern.search(effective_url) or pattern.search(unescaped)
                 if m:
                     song_uid = m.group(1)
                     break
 
-        og_title = re.search(r'<meta[^>]+property=["\']og:title["\'][^>]+content=["\']([^"\']+)["\']', unescaped, re.I)
-        if og_title:
-            song_title = og_title.group(1).replace(" | Suno", "").strip()
-        og_desc = re.search(r'<meta[^>]+(?:property=["\']og:description["\']|name=["\']description["\'])[^>]+content=["\']([^"\']+)["\']', unescaped, re.I)
-        if og_desc:
-            song_desc = og_desc.group(1).strip()
+        og_t = re.search(r'<meta[^>]+property=["\']og:title["\'][^>]+content=["\']([^"\']+)["\']', unescaped, re.I)
+        if og_t:
+            song_title = og_t.group(1).replace(" | Suno", "").strip()
+        og_d = re.search(r'<meta[^>]+(?:property=["\']og:description["\']|name=["\']description["\'])[^>]+content=["\']([^"\']+)["\']', unescaped, re.I)
+        if og_d:
+            song_desc = og_d.group(1).strip()
+        og_i = re.search(r'<meta[^>]+property=["\']og:image["\'][^>]+content=["\']([^"\']+)["\']', unescaped, re.I)
+        if og_i:
+            image_url = og_i.group(1).strip()
     except Exception as e:
         print(f"[SUNO RESOLVE WARNING] {e}")
 
@@ -73,19 +112,22 @@ def fetch_suno_track(suno_url: str, dest_path: Path) -> dict:
 
     if is_uuid:
         try:
-            proc_api = subprocess.run(
-                ["curl", "-sL", "-A", UA, f"https://studio-api.prod.suno.com/api/clip/{song_uid}"],
-                capture_output=True, text=True, timeout=15,
-            )
-            clip = json.loads(proc_api.stdout or "{}")
+            clip_raw, _ = _http_get(f"https://studio-api.prod.suno.com/api/clip/{song_uid}", timeout=15)
+            clip = json.loads(clip_raw.decode("utf-8", errors="ignore") or "{}")
             if isinstance(clip, dict) and clip.get("id"):
                 if clip.get("title"):
                     song_title = clip["title"].strip()
+                image_url = str(clip.get("image_large_url") or clip.get("image_url") or image_url).strip()
+                au = str(clip.get("audio_url") or "").strip()
+                if au and "/forbidden" not in au:
+                    audio_dl_url = au
                 meta = clip.get("metadata") or {}
                 style_tags = str(meta.get("tags") or meta.get("gpt_description_prompt") or "").strip()
                 lyrics_text = str(meta.get("prompt") or "").strip()
         except Exception:
             pass
+        if not image_url:
+            image_url = f"https://cdn2.suno.ai/image_{song_uid}.jpeg"
 
     if not style_tags:
         tags = re.findall(r'"(?:tags|display_tags|gpt_description_prompt)"\s*:\s*"([^"]{2,400})"', unescaped)
@@ -93,6 +135,33 @@ def fetch_suno_track(suno_url: str, dest_path: Path) -> dict:
     if not lyrics_text:
         lyrics = re.findall(r'"prompt"\s*:\s*"([^"]{5,3000})"', unescaped)
         lyrics_text = "\n".join(dict.fromkeys(l.strip() for l in lyrics if l.strip()))[:2500]
+
+    # Cache song cover image locally so Linux/LAN browsers never suffer cross-origin image failures
+    cover_url = image_url
+    if image_url:
+        try:
+            img_bytes, _ = _http_get(image_url, timeout=12)
+            if _is_valid_image_bytes(img_bytes):
+                cover_path = dest_path.with_suffix(".jpg")
+                cover_path.write_bytes(img_bytes)
+                cover_url = f"/uploads/{cover_path.name}"
+        except Exception:
+            pass
+
+    # If Suno returned a public unencrypted audio URL, download & verify it
+    audio_url = ""
+    if audio_dl_url:
+        try:
+            au_bytes, _ = _http_get(audio_dl_url, timeout=20)
+            if _is_valid_audio_bytes(au_bytes):
+                ext = Path(audio_dl_url.split("?")[0]).suffix.lower()
+                if ext not in AUDIO_EXTS:
+                    ext = ".mp3"
+                audio_path = dest_path.with_suffix(ext)
+                audio_path.write_bytes(au_bytes)
+                audio_url = f"/uploads/{audio_path.name}"
+        except Exception:
+            pass
 
     title = song_title or f"Suno {song_uid[:8]}"
     dest_path.write_text(json.dumps({
@@ -104,8 +173,8 @@ def fetch_suno_track(suno_url: str, dest_path: Path) -> dict:
         "description": song_desc or title,
         "lyrics": lyrics_text,
     }, indent=2), encoding="utf-8")
-    print(f"[SUNO FETCH] ID={song_uid} | Title='{title}'")
-    return {"title": title, "embed_url": embed_url, "suno_url": url, "path": dest_path}
+    print(f"[SUNO FETCH] ID={song_uid} | Title='{title}' | Cover={bool(cover_url)} | Audio={bool(audio_url)}")
+    return {"title": title, "embed_url": embed_url, "suno_url": url, "cover_url": cover_url, "audio_url": audio_url}
 
 
 def _save_db_unlocked(d: dict) -> None:
@@ -116,16 +185,31 @@ def _save_db_unlocked(d: dict) -> None:
     tmp.replace(STORE)
 
 
+def _resolve_upload_path(raw_path: str) -> Path:
+    p = Path(raw_path)
+    if p.exists():
+        return p
+    local = UPLOADS / p.name
+    return local if local.exists() else p
+
+
 def _load_db_unlocked() -> dict:
     if STORE.exists():
         try:
             d = json.loads(STORE.read_text(encoding="utf-8"))
             if isinstance(d.get("scenario"), str) and "submissions" in d:
-                valid = [
-                    s for s in d["submissions"]
-                    if s.get("status") == "evaluating" or Path(s.get("path", "")).exists()
-                ]
-                if len(valid) != len(d["submissions"]):
+                valid = []
+                changed = False
+                for s in d["submissions"]:
+                    resolved = _resolve_upload_path(s.get("path", ""))
+                    if str(resolved) != s.get("path", ""):
+                        s["path"] = str(resolved)
+                        changed = True
+                    if s.get("status") == "evaluating" or resolved.exists():
+                        valid.append(s)
+                    else:
+                        changed = True
+                if changed:
                     d["submissions"] = valid
                     _save_db_unlocked(d)
                 return d
@@ -157,7 +241,7 @@ def _cleanup_stale_evaluating() -> None:
     def _clean(d: dict):
         kept = []
         for s in d.get("submissions", []):
-            p = Path(s.get("path", ""))
+            p = _resolve_upload_path(s.get("path", ""))
             if s.get("status") == "evaluating" and (not p.exists() or p.stat().st_size < 20):
                 p.unlink(missing_ok=True)
                 continue
@@ -227,22 +311,38 @@ async def draw_scenario():
 
 
 @app.post("/api/upload")
-async def upload(team_name: str = Form(...), suno_url: str = Form(...)):
+async def upload(team_name: str = Form(...), suno_url: str = Form(...), audio_file: Optional[UploadFile] = File(None)):
     clean_team, clean_url = team_name.strip(), suno_url.strip()
     if not clean_team:
         raise HTTPException(400, "Please enter a valid team name.")
     if not clean_url:
         raise HTTPException(400, "Please paste a valid Suno song link.")
 
-    fname = f"{int(time.time() * 1000)}.json"
+    stem = str(int(time.time() * 1000))
+    fname = f"{stem}.json"
     fpath = UPLOADS / fname
     fpath.write_bytes(b"pending")
+
+    uploaded_audio_url = ""
+    if audio_file and audio_file.filename:
+        raw_audio = await audio_file.read()
+        if not _is_valid_audio_bytes(raw_audio):
+            fpath.unlink(missing_ok=True)
+            raise HTTPException(400, "Uploaded audio file is invalid or empty. Upload a valid .mp3, .wav, or .m4a.")
+        ext = Path(audio_file.filename).suffix.lower()
+        if ext not in AUDIO_EXTS:
+            ext = ".mp3"
+        (UPLOADS / f"{stem}{ext}").write_bytes(raw_audio)
+        uploaded_audio_url = f"/uploads/{stem}{ext}"
 
     pending_entry = {
         "id": fname,
         "path": str(fpath),
         "team": clean_team,
         "title": "Suno Track",
+        "url": uploaded_audio_url,
+        "audio_url": uploaded_audio_url,
+        "cover_url": "",
         "embed_url": "",
         "suno_url": clean_url,
         "time": time.time(),
@@ -260,15 +360,24 @@ async def upload(team_name: str = Form(...), suno_url: str = Form(...)):
 
     db, inserted = update_db(_insert)
     if not inserted:
-        fpath.unlink(missing_ok=True)
+        for p in UPLOADS.glob(f"{stem}.*"):
+            p.unlink(missing_ok=True)
         raise HTTPException(400, "This team has already submitted. Submissions cannot be modified.")
 
     try:
         info = await asyncio.to_thread(fetch_suno_track, clean_url, fpath)
+        play_url = uploaded_audio_url or info["audio_url"]
         def _attach(d):
             for s in d["submissions"]:
                 if s["id"] == fname:
-                    s.update(title=info["title"], embed_url=info["embed_url"], suno_url=info["suno_url"])
+                    s.update(
+                        title=info["title"],
+                        url=play_url,
+                        audio_url=play_url,
+                        cover_url=info["cover_url"],
+                        embed_url=info["embed_url"],
+                        suno_url=info["suno_url"],
+                    )
                     break
         db, _ = update_db(_attach)
         res = await asyncio.to_thread(evaluate_track, str(fpath), db["scenario"])
@@ -276,7 +385,8 @@ async def upload(team_name: str = Form(...), suno_url: str = Form(...)):
         def _rollback(d):
             d["submissions"] = [s for s in d["submissions"] if s["id"] != fname]
         update_db(_rollback)
-        fpath.unlink(missing_ok=True)
+        for p in UPLOADS.glob(f"{stem}.*"):
+            p.unlink(missing_ok=True)
         raise HTTPException(400, str(e))
 
     def _finalize(d):
@@ -294,8 +404,9 @@ async def upload(team_name: str = Form(...), suno_url: str = Form(...)):
 @app.post("/api/clear")
 def clear():
     def _wipe(d):
-        for s in d.get("submissions", []):
-            Path(s.get("path", "")).unlink(missing_ok=True)
+        for p in UPLOADS.glob("*"):
+            if p.is_file():
+                p.unlink(missing_ok=True)
         d["submissions"] = []
     update_db(_wipe)
     return {"ok": True}
@@ -316,10 +427,11 @@ def dashboard_page():
     return FileResponse(str(STATIC_DIR / "dashboard.html"))
 
 
+app.mount("/uploads", StaticFiles(directory=str(UPLOADS)), name="uploads")
 app.mount("/js", StaticFiles(directory=str(JS_DIR)), name="js")
 app.mount("/", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
 if __name__ == "__main__":
-    print("Dashboard URL (use localhost for Suno playback): http://localhost:8000/dashboard.html")
+    print("Dashboard URL (use localhost for Suno embed playback): http://localhost:8000/dashboard.html")
     print("Submit URL: http://localhost:8000/")
     uvicorn.run(app, host="0.0.0.0", port=8000)
