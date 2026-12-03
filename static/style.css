@@ -410,6 +410,27 @@ h2 {
   margin-top: 2px;
 }
 
+.wp-ext-link {
+  display: inline-block;
+  margin-top: 5px;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  color: var(--muted);
+  text-decoration: none;
+  border-bottom: 1px dashed rgba(255, 255, 255, 0.35);
+}
+
+.wp-ext-link:hover {
+  color: #ffffff;
+  border-bottom-color: #ffffff;
+}
+
+.wp-hint {
+  font-size: 11px;
+  color: #fde68a;
+  text-align: center;
+}
+
 .wp-main {
   flex: 1;
   min-width: 0;
