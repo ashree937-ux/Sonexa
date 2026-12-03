@@ -83,7 +83,6 @@ function updatePlayer() {
   const playSec = document.getElementById('playerSection');
   const embedBox = document.getElementById('mcEmbedBox');
   const playHint = document.getElementById('mcPlayHint');
-  const extLink = document.getElementById('mcExtLink');
   const coverEl = document.getElementById('mcCover');
   const discEl = document.getElementById('mcDisc');
 
@@ -121,10 +120,6 @@ function updatePlayer() {
     discEl.style.display = 'flex';
   }
 
-  const extHref = item.suno_url || item.embed_url || '';
-  extLink.href = extHref || '#';
-  extLink.style.display = extHref ? 'inline-block' : 'none';
-
   const audioSrc = getAudioUrl(item);
   if (audioSrc) {
     embedBox.style.display = 'none';
@@ -153,7 +148,7 @@ function updatePlayer() {
         embedBox.innerHTML = `<iframe src="${esc(srcUrl)}" width="100%" height="152" frameborder="0" allow="autoplay; encrypted-media; fullscreen; picture-in-picture" allowfullscreen referrerpolicy="no-referrer-when-downgrade"></iframe>`;
       }
       if (!window.isSecureContext) {
-        playHint.textContent = 'Linux/LAN HTTP blocks Suno WebCrypto audio: open via http://localhost:8000/dashboard.html, attach an .mp3 when submitting, or click Open on Suno ↗.';
+        playHint.textContent = 'Linux/LAN HTTP blocks Suno WebCrypto audio: open via http://localhost:8000/dashboard.html or attach an .mp3 when submitting.';
         playHint.style.display = 'block';
       } else {
         playHint.style.display = 'none';
