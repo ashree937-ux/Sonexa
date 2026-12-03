@@ -1,4 +1,4 @@
-# Ignore .env files in root and all subfolders (including python/.env)
+# Secrets & Environment (covers root and python/.env)
 .env
 .env.*
 **/.env
