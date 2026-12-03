@@ -160,7 +160,10 @@ def evaluate_track(file_path: str, scenario_text: str) -> dict:
         raise RuntimeError("No GEMINI_API_KEY found in .env file.")
 
     p = Path(file_path)
-    meta = json.loads(p.read_text(encoding="utf-8"))
+    try:
+        meta = json.loads(p.read_text(encoding="utf-8"))
+    except Exception as e:
+        raise RuntimeError(f"Track metadata file is unreadable: {e}")
     file_hash = hashlib.sha256(p.read_bytes()).hexdigest()[:16]
     skey = get_scenario_key(scenario_text)
     cache_key = f"v4_{file_hash}_{skey}"

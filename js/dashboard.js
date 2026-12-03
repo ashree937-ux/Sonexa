@@ -8,7 +8,13 @@ const LIST_KEY = 'sonexa_cached_list';
 const IDX_KEY = 'sonexa_cur_idx';
 const EVAL_WORDS = ['LOADING...', 'ANALYZING...', 'EVALUATING...', 'SCORING...'];
 
-let playlist = JSON.parse(localStorage.getItem(LIST_KEY) || '[]');
+let playlist = [];
+try {
+  const parsed = JSON.parse(localStorage.getItem(LIST_KEY) || '[]');
+  if (Array.isArray(parsed)) playlist = parsed;
+} catch (_) {
+  localStorage.removeItem(LIST_KEY);
+}
 let curIdx = parseInt(localStorage.getItem(IDX_KEY) || '0', 10) || 0;
 let isDrawing = false, audioCtx = null, hadSubmissions = playlist.length > 0;
 let embedPlayNonce = 0, activeEmbedKey = '', lastTableHtml = '';
@@ -46,7 +52,7 @@ function playTick(freq = 180, dur = 0.018) {
 
 function getScoreStatus(item) {
   if (!item) return '—';
-  if (item.status !== 'evaluating') return item.scores.total;
+  if (item.status !== 'evaluating') return item.scores?.total ?? '—';
   const step = Math.floor(Math.max(0, Date.now() - (item.time || Date.now() / 1000) * 1000) / 1400) % EVAL_WORDS.length;
   return EVAL_WORDS[step];
 }
@@ -100,7 +106,7 @@ function updatePlayer() {
   if (item.embed_url && activeEmbedKey !== key) {
     activeEmbedKey = key;
     const srcUrl = withAutoplay(item.embed_url, embedPlayNonce);
-    embedBox.innerHTML = `<iframe src="${esc(srcUrl)}" width="100%" height="140" frameborder="0" allow="autoplay; encrypted-media; fullscreen; clipboard-write; picture-in-picture" allowfullscreen referrerpolicy="no-referrer-when-downgrade"></iframe>`;
+    embedBox.innerHTML = `<iframe src="${esc(srcUrl)}" width="100%" height="140" frameborder="0" allow="autoplay; encrypted-media; fullscreen; picture-in-picture" allowfullscreen referrerpolicy="no-referrer-when-downgrade"></iframe>`;
   }
 }
 
@@ -194,7 +200,9 @@ async function runLuckyDraw() {
     status.classList.remove('live');
     status.textContent = 'ROLLING...';
 
-    const { pool, selected } = await (await fetch('/api/draw-scenario', { method: 'POST' })).json();
+    const res = await fetch('/api/draw-scenario', { method: 'POST' });
+    if (!res.ok) throw new Error(`Scenario draw failed (${res.status})`);
+    const { pool, selected } = await res.json();
     for (let i = 0; i < 16; i++) {
       txt.classList.add('roll-out');
       await new Promise(r => setTimeout(r, 45 + i * 5));
@@ -209,13 +217,16 @@ async function runLuckyDraw() {
 
     txt.textContent = selected;
     playTick(520, 0.08);
+  } catch (e) {
+    console.error(e);
+  } finally {
     win.classList.replace('playing', 'locked');
     status.textContent = 'LOCKED';
     status.classList.add('live');
-  } finally {
     btn.disabled = false;
     btn.textContent = 'Start Spinning';
     isDrawing = false;
     load();
   }
 }
+window.runLuckyDraw = runLuckyDraw;

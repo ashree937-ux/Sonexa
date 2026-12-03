@@ -1,7 +1,7 @@
 import sys, re, hashlib, json, time, random, asyncio, subprocess, threading
 from pathlib import Path
 from fastapi import FastAPI, Form, HTTPException
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 import uvicorn
 
@@ -190,22 +190,25 @@ def state():
 
 
 async def _rescore_all(scenario_text: str, draw_id: int):
-    for s in list(load_db().get("submissions", [])):
-        if DRAW_STATE["draw_id"] != draw_id:
-            return
-        sid, spath = s.get("id"), s.get("path", "")
-        patch = {"status": "completed"}
-        if Path(spath).exists():
-            try:
-                patch.update(await asyncio.to_thread(evaluate_track, spath, scenario_text))
-            except Exception as e:
-                print(f"[RESCORE ERROR] {s.get('team')}: {e}")
-        def _apply(d, _sid=sid, _patch=patch):
-            for item in d["submissions"]:
-                if item.get("id") == _sid:
-                    item.update(**_patch)
-                    break
-        update_db(_apply)
+    try:
+        for s in list(load_db().get("submissions", [])):
+            if DRAW_STATE["draw_id"] != draw_id:
+                return
+            sid, spath = s.get("id"), s.get("path", "")
+            patch = {"status": "completed"}
+            if Path(spath).exists():
+                try:
+                    patch.update(await asyncio.to_thread(evaluate_track, spath, scenario_text))
+                except Exception as e:
+                    print(f"[RESCORE ERROR] {s.get('team')}: {e}")
+            def _apply(d, _sid=sid, _patch=patch):
+                for item in d["submissions"]:
+                    if item.get("id") == _sid:
+                        item.update(**_patch)
+                        break
+            update_db(_apply)
+    except Exception as e:
+        print(f"[RESCORE TASK ERROR] {e}")
 
 
 @app.post("/api/draw-scenario")
@@ -298,9 +301,22 @@ def clear():
     return {"ok": True}
 
 
+@app.get("/favicon.ico")
+def favicon():
+    return Response(status_code=204)
+
+
+@app.get("/")
+def index_page():
+    return FileResponse(str(STATIC_DIR / "index.html"))
+
+
+@app.get("/dashboard.html")
+def dashboard_page():
+    return FileResponse(str(STATIC_DIR / "dashboard.html"))
+
+
 app.mount("/js", StaticFiles(directory=str(JS_DIR)), name="js")
-app.get("/")(lambda: FileResponse(str(STATIC_DIR / "index.html")))
-app.get("/dashboard.html")(lambda: FileResponse(str(STATIC_DIR / "dashboard.html")))
 app.mount("/", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
 if __name__ == "__main__":

@@ -9,14 +9,18 @@ const urlInput = form.querySelector('input[name="suno_url"]');
 const btn = document.getElementById('btn');
 const box = document.getElementById('result');
 
-let lastDrawId = null, isSpinning = false, isSubmitting = false, evalTimer = null, audioCtx = null;
+let lastDrawId = null, isSpinning = false, isSubmitting = false, evalTimer = null, audioCtx = null, hasUserGesture = false;
+window.addEventListener('pointerdown', () => { hasUserGesture = true; }, { once: true, passive: true });
+window.addEventListener('keydown', () => { hasUserGesture = true; }, { once: true, passive: true });
 
 teamInput.value = localStorage.getItem(TEAM_KEY) || '';
 teamInput.oninput = () => localStorage.setItem(TEAM_KEY, teamInput.value.trim());
 
 function playTick(freq = 180, dur = 0.018) {
+  if (!hasUserGesture) return;
   try {
     audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+    if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
     const osc = audioCtx.createOscillator(), gain = audioCtx.createGain();
     osc.type = 'triangle';
     osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
