@@ -1,6 +1,7 @@
-# Secrets & Environment
+# Ignore .env files in root and all subfolders (including python/.env)
 .env
 .env.*
+**/.env
 
 # Python Virtual Environment & Cache
 .venv/
