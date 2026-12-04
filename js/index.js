@@ -67,7 +67,7 @@ function renderResult(sub, rank, total) {
         <div style="font-weight:600; margin-top:8px;">${esc(sub.team)} — ${esc(sub.title)}</div>
         <div class="muted mono" style="font-size:12px;">Rank #${rank} of ${total} | ${esc(sub.specs)}</div>
       </div>
-      <div class="mono" style="font-size:26px; font-weight:700;">${s.total}</div>
+      <div class="mono" style="font-size:34px; font-weight:700; line-height:1;">${s.total}</div>
     </div>
     <div class="grid3">
       <div class="stat"><div class="muted" style="font-size:11px;">SCENARIO</div><div class="mono" style="font-size:18px;">${s.scenario}%</div></div>

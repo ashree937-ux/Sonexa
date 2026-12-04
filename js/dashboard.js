@@ -26,6 +26,13 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => (
   { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]
 ));
 
+const PLAY_SVG = '<svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>';
+const PAUSE_SVG = '<svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z"/></svg>';
+
+function setPlayIcon(isPlaying) {
+  mcPlayBtn.innerHTML = isPlaying ? PAUSE_SVG : PLAY_SVG;
+}
+
 function getCoverUrl(item) {
   if (!item) return '';
   if (item.cover_url) return item.cover_url;
@@ -131,8 +138,8 @@ function updatePlayer() {
       mcAudio.src = audioSrc;
       mcAudio.setAttribute('data-src', audioSrc);
     }
-    mcPlayBtn.style.display = 'inline-block';
-    mcPlayBtn.textContent = mcAudio.paused ? '▶' : '❚❚';
+    mcPlayBtn.style.display = 'inline-flex';
+    setPlayIcon(!mcAudio.paused);
   } else {
     mcAudio.pause();
     mcAudio.style.display = 'none';
@@ -174,7 +181,7 @@ function playTeamIndex(idx) {
     } else {
       mcAudio.play().catch((err) => console.error('Audio playback error:', err));
     }
-    mcPlayBtn.textContent = mcAudio.paused ? '▶' : '❚❚';
+    setPlayIcon(!mcAudio.paused);
   } else if (item && item.embed_url) {
     embedPlayNonce += 1;
     updatePlayer();
@@ -191,7 +198,7 @@ function stepTrack(delta) {
   if (audioSrc) {
     updatePlayer();
     if (wasPlayingAudio) mcAudio.play().catch(() => {});
-    mcPlayBtn.textContent = mcAudio.paused ? '▶' : '❚❚';
+    setPlayIcon(!mcAudio.paused);
   } else {
     if (embedPlayNonce > 0) embedPlayNonce += 1;
     updatePlayer();
@@ -200,34 +207,47 @@ function stepTrack(delta) {
 }
 window.stepTrack = stepTrack;
 
-mcAudio.onplay = () => { mcPlayBtn.textContent = '❚❚'; renderTable(); };
-mcAudio.onpause = () => { mcPlayBtn.textContent = '▶'; renderTable(); };
-mcAudio.onended = () => { mcPlayBtn.textContent = '▶'; renderTable(); };
+mcAudio.onplay = () => { setPlayIcon(true); renderTable(); };
+mcAudio.onpause = () => { setPlayIcon(false); renderTable(); };
+mcAudio.onended = () => { setPlayIcon(false); renderTable(); };
+
+function renderRow(x, i) {
+  const cover = getCoverUrl(x);
+  const thumb = cover
+    ? `<img class="lb-thumb" src="${esc(cover)}" alt="" onerror="this.style.display='none'" />`
+    : `<span class="lb-thumb lb-thumb-empty"></span>`;
+
+  return `
+    <tr class="${i === 0 ? 'top' : ''} ${i === curIdx ? 'active-row' : ''}" onclick="playTeamIndex(${i})" style="cursor:pointer;">
+      <td class="mono muted" style="text-align:left;">${String(i + 1).padStart(2, '0')}</td>
+      <td>
+        <div class="lb-song">
+          ${thumb}
+          <div class="lb-song-text"><strong>${esc(x.team)}</strong> <span class="muted lb-track-title">— ${esc(x.title)}</span></div>
+        </div>
+      </td>
+      <td class="mono" style="font-weight:700; text-align:right;">${esc(getScoreStatus(x))}</td>
+    </tr>`;
+}
 
 function renderTable() {
-  const tb = document.getElementById('tbody');
-  const html = playlist.length ? playlist.map((x, i) => {
-    const cover = getCoverUrl(x);
-    const thumb = cover
-      ? `<img class="lb-thumb" src="${esc(cover)}" alt="" onerror="this.style.display='none'" />`
-      : `<span class="lb-thumb lb-thumb-empty"></span>`;
+  const tbLeft = document.getElementById('tbodyLeft');
+  const tbRight = document.getElementById('tbodyRight');
+  const mid = Math.ceil(playlist.length / 2);
 
-    return `
-      <tr class="${i === 0 ? 'top' : ''} ${i === curIdx ? 'active-row' : ''}" onclick="playTeamIndex(${i})" style="cursor:pointer;">
-        <td class="mono muted" style="text-align:left;">${String(i + 1).padStart(2, '0')}</td>
-        <td>
-          <div class="lb-song">
-            ${thumb}
-            <div class="lb-song-text"><strong>${esc(x.team)}</strong> <span class="muted" style="font-size:12px;">— ${esc(x.title)}</span></div>
-          </div>
-        </td>
-        <td class="mono" style="font-weight:700; text-align:right;">${esc(getScoreStatus(x))}</td>
-      </tr>`;
-  }).join('') : '<tr><td colspan="3" class="muted" style="text-align:center; padding:24px;">Waiting for teams to submit their tracks...</td></tr>';
+  const leftHtml = playlist.length
+    ? playlist.slice(0, mid).map((x, idx) => renderRow(x, idx)).join('')
+    : '<tr><td colspan="3" class="muted board-empty">Waiting for teams to submit their tracks...</td></tr>';
 
-  if (html !== lastTableHtml) {
-    lastTableHtml = html;
-    tb.innerHTML = html;
+  const rightHtml = playlist.length > mid
+    ? playlist.slice(mid).map((x, idx) => renderRow(x, mid + idx)).join('')
+    : '<tr><td colspan="3" class="muted board-empty">More rankings will appear here...</td></tr>';
+
+  const combinedKey = `${leftHtml}__SPLIT__${rightHtml}`;
+  if (combinedKey !== lastTableHtml) {
+    lastTableHtml = combinedKey;
+    tbLeft.innerHTML = leftHtml;
+    tbRight.innerHTML = rightHtml;
   }
 }
 

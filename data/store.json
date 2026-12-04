@@ -2,23 +2,25 @@
   "scenario": "Final Boss Battle: Intense fast tempo showdown in an underground arena \u2014 dark dramatic minor chords, heavy punchy percussion.",
   "submissions": [
     {
-      "id": "1796296702308.mp3",
-      "path": "/Users/arya/Desktop/song-matcher-lab/data/uploads/1796296702308.mp3",
+      "id": "1796303544990.json",
+      "path": "/Users/arya/Desktop/song-matcher-lab/data/uploads/1796303544990.json",
       "team": "1",
-      "title": "Rain on the Roof",
+      "title": "We Were Us",
       "url": "",
-      "embed_url": "https://suno.com/embed/0d24e35c-8ddb-41bc-9e29-f699592e16b9",
-      "suno_url": "https://suno.com/s/ZaVs3aXaBZ0WCkfq",
-      "time": 1796296702.309032,
+      "audio_url": "",
+      "cover_url": "/uploads/1796303544990.jpg",
+      "embed_url": "https://suno.com/embed/78cd0452-c488-4ff6-ba85-da52082deb68",
+      "suno_url": "https://suno.com/s/A2XysCJBCnGeIh7n",
+      "time": 1796303544.99105,
       "status": "completed",
       "category": "Weak Fit",
-      "specs": "Neo-Soul / Romantic Pop | ~110 BPM",
+      "specs": "Neo-Soul Funk Fusion | ~110 BPM",
       "scores": {
-        "scenario": 18.3,
-        "musicality": 43.3,
+        "scenario": 16.7,
+        "musicality": 66.7,
         "production": 52.0,
-        "raw_total": 38.0,
-        "total": 38.0
+        "raw_total": 48.0,
+        "total": 48.0
       }
     }
   ]

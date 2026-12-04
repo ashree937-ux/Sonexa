@@ -78,13 +78,13 @@ body.dash-body {
 .dash-viewport {
   position: relative;
   z-index: 10;
-  max-width: 980px;
+  max-width: min(1360px, 95vw);
   width: 100%;
   height: 100%;
   margin: 0 auto;
   display: flex;
   flex-direction: column;
-  gap: clamp(10px, 1.8vh, 20px);
+  gap: clamp(10px, 1.8vh, 18px);
 }
 
 .dash-header {
@@ -94,7 +94,28 @@ body.dash-body {
 }
 
 .dash-header h1 {
-  font-size: clamp(24px, 3vh, 30px);
+  font-size: clamp(32px, 4.2vh, 44px);
+}
+
+.dash-viewport h2 {
+  font-size: clamp(14px, 1.8vh, 17px);
+  letter-spacing: 0.12em;
+  color: #e2e8f0;
+}
+
+.dash-viewport .draw-status {
+  font-size: clamp(12px, 1.45vh, 14px);
+  padding: 5px 12px;
+}
+
+.dash-viewport .spin-inline-btn {
+  padding: 7px 16px;
+  font-size: clamp(12px, 1.5vh, 15px);
+}
+
+.dash-viewport .reel-text {
+  font-size: clamp(17px, 2.2vh, 21px);
+  line-height: 1.4;
 }
 
 .top-slot-panel {
@@ -138,25 +159,25 @@ body.dash-body {
 
 .intro-title {
   font-family: var(--display);
-  font-size: 46px;
+  font-size: clamp(52px, 7vh, 72px);
   font-weight: 800;
   letter-spacing: 0.14em;
   text-transform: uppercase;
   color: #ffffff;
-  margin-bottom: 10px;
+  margin-bottom: 12px;
 }
 
 .intro-sub {
-  font-size: 13px;
+  font-size: clamp(16px, 2.1vh, 20px);
   letter-spacing: 0.16em;
   text-transform: uppercase;
   color: var(--muted);
-  margin-bottom: 32px;
+  margin-bottom: 34px;
 }
 
 .start-btn {
-  padding: 13px 36px;
-  font-size: 13px;
+  padding: 15px 44px;
+  font-size: clamp(15px, 1.9vh, 18px);
   letter-spacing: 0.1em;
 }
 
@@ -321,7 +342,7 @@ h2 {
 }
 
 .wp-left {
-  width: 170px;
+  width: 230px;
   flex-shrink: 0;
   display: flex;
   flex-direction: column;
@@ -330,8 +351,8 @@ h2 {
 }
 
 .wp-art {
-  width: clamp(68px, 9.5vh, 84px);
-  height: clamp(68px, 9.5vh, 84px);
+  width: clamp(74px, 10vh, 94px);
+  height: clamp(74px, 10vh, 94px);
   border: 1.5px solid var(--border-strong);
   border-radius: 8px;
   background: rgba(4, 6, 10, 0.45);
@@ -382,7 +403,7 @@ h2 {
 .wp-title {
   width: 100%;
   font-family: var(--display);
-  font-size: 13px;
+  font-size: clamp(16px, 2.1vh, 20px);
   font-weight: 700;
   color: #ffffff;
   white-space: nowrap;
@@ -391,14 +412,19 @@ h2 {
 }
 
 .wp-score {
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--muted);
-  margin-top: 2px;
+  width: 100%;
+  font-size: clamp(22px, 2.7vh, 28px);
+  font-weight: 700;
+  color: #ffffff;
+  margin-top: 4px;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .wp-hint {
-  font-size: 11px;
+  font-size: 13.5px;
   color: #fde68a;
   text-align: center;
 }
@@ -440,29 +466,57 @@ h2 {
 }
 
 .wp-ctrl-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   background: transparent;
   color: #ffffff;
   border: none;
-  padding: 4px 6px;
-  font-family: var(--mono);
-  font-size: 17px;
-  font-weight: 600;
-  text-transform: none;
+  padding: 6px 8px;
   line-height: 1;
   cursor: pointer;
 }
 
+.wp-ctrl-btn svg {
+  display: block;
+  width: 24px;
+  height: 24px;
+}
+
 .wp-ctrl-btn:hover {
   background: transparent;
+  color: #ffffff;
   opacity: 0.78;
 }
 
 .wp-play-btn {
-  font-size: 22px;
-  padding: 2px 10px;
+  padding: 4px 10px;
+}
+
+.wp-play-btn svg {
+  width: 28px;
+  height: 28px;
 }
 
 /* --- Leaderboard --- */
+.board-grid {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 20px;
+  align-items: start;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.board-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  overflow: hidden;
+}
+
 .board-table {
   width: 100%;
   table-layout: fixed;
@@ -471,27 +525,35 @@ h2 {
 
 .board-table th,
 .board-table td {
-  padding: clamp(5px, 0.9vh, 11px) 16px;
+  padding: clamp(8px, 1.15vh, 13px) 16px;
   border-bottom: 1px solid rgba(255, 255, 255, 0.14);
   vertical-align: middle;
-  font-size: clamp(13px, 1.65vh, 15px);
+  font-size: clamp(16px, 2.05vh, 20px);
 }
 
 .board-table td:nth-child(2) {
   overflow: hidden;
 }
 
+.board-table td:last-child {
+  font-size: clamp(22px, 2.7vh, 28px);
+  font-weight: 700;
+  color: #ffffff;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+
 .lb-song {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 12px;
   min-width: 0;
 }
 
 .lb-thumb {
-  width: 28px;
-  height: 28px;
-  border-radius: 4px;
+  width: 36px;
+  height: 36px;
+  border-radius: 6px;
   object-fit: cover;
   flex-shrink: 0;
   border: 1px solid rgba(255, 255, 255, 0.22);
@@ -510,15 +572,26 @@ h2 {
   text-overflow: ellipsis;
 }
 
+.lb-track-title {
+  font-size: clamp(14px, 1.75vh, 17px);
+}
+
+.board-empty {
+  font-size: clamp(14px, 1.75vh, 16px);
+  text-align: center;
+  padding: 26px 14px;
+}
+
 .board-table th {
   font-family: var(--display);
-  font-size: 11px;
+  font-size: clamp(12px, 1.5vh, 14px);
   font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.09em;
   color: var(--muted);
-  padding-top: 6px;
-  padding-bottom: 10px;
+  padding-top: clamp(9px, 1.1vh, 13px);
+  padding-bottom: clamp(9px, 1.1vh, 13px);
+  background: rgba(4, 6, 10, 0.35);
 }
 
 tbody tr:last-child td { border-bottom: none; }
@@ -619,6 +692,12 @@ button:disabled { opacity: 0.45; cursor: not-allowed; }
   border: 1px solid var(--border);
   border-radius: 4px;
   padding: 10px 12px;
+}
+
+@media (max-width: 900px) {
+  html:has(body.dash-body),
+  body.dash-body { height: auto; overflow: auto; }
+  .board-grid { grid-template-columns: 1fr; overflow-y: visible; }
 }
 
 @media (max-width: 600px) {

@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Exo+2:wght@400;500;600;700&family=Orbitron:wght@500;600;700;800&family=Oxanium:wght@500;600;700&display=swap" />
-  <link rel="stylesheet" href="/style.css?v=22" />
+  <link rel="stylesheet" href="/style.css?v=25" />
 </head>
 <body class="dash-body">
   <video class="bg-video" autoplay loop muted playsinline>
@@ -58,9 +58,15 @@
           <div id="mcEmbedBox" style="display:none;"></div>
           <div id="mcPlayHint" class="wp-hint" style="display:none;"></div>
           <div class="wp-controls">
-            <button type="button" class="wp-ctrl-btn" onclick="stepTrack(-1)" title="Previous Track">⏮</button>
-            <button type="button" class="wp-ctrl-btn wp-play-btn" id="mcPlayBtn" onclick="playTeamIndex(curIdx)" title="Play / Pause">▶</button>
-            <button type="button" class="wp-ctrl-btn" onclick="stepTrack(1)" title="Next Track">⏭</button>
+            <button type="button" class="wp-ctrl-btn" onclick="stepTrack(-1)" title="Previous Track" aria-label="Previous Track">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M6 6h2v12H6zm3.5 6 8.5 6V6z"/></svg>
+            </button>
+            <button type="button" class="wp-ctrl-btn wp-play-btn" id="mcPlayBtn" onclick="playTeamIndex(curIdx)" title="Play / Pause" aria-label="Play or Pause">
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>
+            </button>
+            <button type="button" class="wp-ctrl-btn" onclick="stepTrack(1)" title="Next Track" aria-label="Next Track">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="m6 18 8.5-6L6 6v12zM16 6v12h2V6h-2z"/></svg>
+            </button>
           </div>
         </div>
       </div>
@@ -70,19 +76,35 @@
       <div class="board-header">
         <h2 style="margin:0;">Leaderboard</h2>
       </div>
-      <table class="board-table">
-        <thead>
-          <tr>
-            <th style="width:14%; text-align:left;">Rank</th>
-            <th style="width:66%; text-align:left;">Song</th>
-            <th style="width:20%; text-align:right;">Score</th>
-          </tr>
-        </thead>
-        <tbody id="tbody"></tbody>
-      </table>
+      <div class="board-grid">
+        <div class="board-card">
+          <table class="board-table">
+            <thead>
+              <tr>
+                <th style="width:15%; text-align:left;">Rank</th>
+                <th style="width:60%; text-align:left;">Song</th>
+                <th style="width:25%; text-align:right;">Score</th>
+              </tr>
+            </thead>
+            <tbody id="tbodyLeft"></tbody>
+          </table>
+        </div>
+        <div class="board-card">
+          <table class="board-table">
+            <thead>
+              <tr>
+                <th style="width:15%; text-align:left;">Rank</th>
+                <th style="width:60%; text-align:left;">Song</th>
+                <th style="width:25%; text-align:right;">Score</th>
+              </tr>
+            </thead>
+            <tbody id="tbodyRight"></tbody>
+          </table>
+        </div>
+      </div>
     </div>
   </div>
 
-  <script src="/js/dashboard.js?v=24"></script>
+  <script src="/js/dashboard.js?v=26"></script>
 </body>
 </html>
