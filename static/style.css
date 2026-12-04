@@ -342,7 +342,7 @@ h2 {
 }
 
 .wp-left {
-  width: 230px;
+  width: 260px;
   flex-shrink: 0;
   display: flex;
   flex-direction: column;
@@ -351,8 +351,8 @@ h2 {
 }
 
 .wp-art {
-  width: clamp(74px, 10vh, 94px);
-  height: clamp(74px, 10vh, 94px);
+  width: clamp(62px, 8.5vh, 78px);
+  height: clamp(62px, 8.5vh, 78px);
   border: 1.5px solid var(--border-strong);
   border-radius: 8px;
   background: rgba(4, 6, 10, 0.45);
@@ -360,7 +360,7 @@ h2 {
   align-items: center;
   justify-content: center;
   overflow: hidden;
-  margin-bottom: 8px;
+  margin-bottom: 6px;
 }
 
 .wp-cover {
@@ -400,12 +400,38 @@ h2 {
   background: #000000;
 }
 
-.wp-title {
-  width: 100%;
-  font-family: var(--display);
-  font-size: clamp(16px, 2.1vh, 20px);
+.wp-rank {
+  display: inline-block;
+  font-size: clamp(13px, 1.65vh, 16px);
   font-weight: 700;
   color: #ffffff;
+  letter-spacing: 0.08em;
+  padding: 2px 10px;
+  border: 1px solid rgba(255, 255, 255, 0.45);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.12);
+  margin-bottom: 4px;
+}
+
+.wp-team {
+  width: 100%;
+  font-family: var(--display);
+  font-size: clamp(20px, 2.6vh, 27px);
+  font-weight: 800;
+  color: #ffffff;
+  line-height: 1.15;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.wp-title {
+  width: 100%;
+  font-family: var(--sans);
+  font-size: clamp(13px, 1.6vh, 16px);
+  font-weight: 500;
+  color: var(--muted);
+  margin-top: 2px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -525,10 +551,17 @@ h2 {
 
 .board-table th,
 .board-table td {
-  padding: clamp(8px, 1.15vh, 13px) 16px;
+  padding: clamp(7px, 1vh, 11px) 12px;
   border-bottom: 1px solid rgba(255, 255, 255, 0.14);
   vertical-align: middle;
   font-size: clamp(16px, 2.05vh, 20px);
+}
+
+.board-table td.lb-rank {
+  font-size: clamp(20px, 2.5vh, 26px);
+  font-weight: 800;
+  color: #ffffff;
+  white-space: nowrap;
 }
 
 .board-table td:nth-child(2) {
@@ -551,8 +584,8 @@ h2 {
 }
 
 .lb-thumb {
-  width: 36px;
-  height: 36px;
+  width: 42px;
+  height: 42px;
   border-radius: 6px;
   object-fit: cover;
   flex-shrink: 0;
@@ -566,14 +599,27 @@ h2 {
 }
 
 .lb-song-text {
+  flex: 1;
   min-width: 0;
+}
+
+.lb-team-name {
+  font-family: var(--display);
+  font-size: clamp(20px, 2.5vh, 26px);
+  font-weight: 800;
+  color: #ffffff;
+  line-height: 1.15;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
 .lb-track-title {
-  font-size: clamp(14px, 1.75vh, 17px);
+  font-size: clamp(13px, 1.55vh, 15px);
+  line-height: 1.25;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .board-empty {

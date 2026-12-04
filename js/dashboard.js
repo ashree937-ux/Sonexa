@@ -110,10 +110,14 @@ function updatePlayer() {
   localStorage.setItem(IDX_KEY, String(curIdx));
 
   const item = playlist[curIdx];
+  const rankEl = document.getElementById('mcRank');
+  const teamEl = document.getElementById('mcTeam');
   const titleEl = document.getElementById('mcTitle');
-  const fullTitle = `${item.team} — ${item.title}`;
-  titleEl.textContent = fullTitle;
-  titleEl.title = fullTitle;
+  rankEl.textContent = `RANK #${String(curIdx + 1).padStart(2, '0')}`;
+  teamEl.textContent = item.team || 'Team';
+  teamEl.title = item.team || '';
+  titleEl.textContent = item.title || '';
+  titleEl.title = item.title || '';
   document.getElementById('mcScore').textContent = `Score: ${getScoreStatus(item)}`;
 
   const cover = getCoverUrl(item);
@@ -219,14 +223,17 @@ function renderRow(x, i) {
 
   return `
     <tr class="${i === 0 ? 'top' : ''} ${i === curIdx ? 'active-row' : ''}" onclick="playTeamIndex(${i})" style="cursor:pointer;">
-      <td class="mono muted" style="text-align:left;">${String(i + 1).padStart(2, '0')}</td>
+      <td class="mono lb-rank" style="text-align:left;">#${String(i + 1).padStart(2, '0')}</td>
       <td>
         <div class="lb-song">
           ${thumb}
-          <div class="lb-song-text"><strong>${esc(x.team)}</strong> <span class="muted lb-track-title">— ${esc(x.title)}</span></div>
+          <div class="lb-song-text">
+            <div class="lb-team-name">${esc(x.team)}</div>
+            <div class="muted lb-track-title">${esc(x.title)}</div>
+          </div>
         </div>
       </td>
-      <td class="mono" style="font-weight:700; text-align:right;">${esc(getScoreStatus(x))}</td>
+      <td class="mono lb-score" style="text-align:right;">${esc(getScoreStatus(x))}</td>
     </tr>`;
 }
 
@@ -237,11 +244,11 @@ function renderTable() {
 
   const leftHtml = playlist.length
     ? playlist.slice(0, mid).map((x, idx) => renderRow(x, idx)).join('')
-    : '<tr><td colspan="3" class="muted board-empty">Waiting for teams to submit their tracks...</td></tr>';
+    : '<tr><td colspan="3" class="muted board-empty"></td></tr>';
 
   const rightHtml = playlist.length > mid
     ? playlist.slice(mid).map((x, idx) => renderRow(x, mid + idx)).join('')
-    : '<tr><td colspan="3" class="muted board-empty">More rankings will appear here...</td></tr>';
+    : '<tr><td colspan="3" class="muted board-empty"></td></tr>';
 
   const combinedKey = `${leftHtml}__SPLIT__${rightHtml}`;
   if (combinedKey !== lastTableHtml) {
