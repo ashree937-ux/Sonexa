@@ -418,11 +418,6 @@ def favicon():
 
 
 @app.get("/")
-def index_page():
-    return FileResponse(str(STATIC_DIR / "index.html"))
-
-
-@app.get("/dashboard.html")
 def dashboard_page():
     return FileResponse(str(STATIC_DIR / "dashboard.html"))
 
