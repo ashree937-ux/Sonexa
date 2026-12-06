@@ -421,6 +421,10 @@ def favicon():
 def dashboard_page():
     return FileResponse(str(STATIC_DIR / "dashboard.html"))
 
+@app.get("/index")
+def index_page():
+    return FileResponse(str(STATIC_DIR / "index.html"))
+
 
 app.mount("/uploads", StaticFiles(directory=str(UPLOADS)), name="uploads")
 app.mount("/js", StaticFiles(directory=str(JS_DIR)), name="js")
