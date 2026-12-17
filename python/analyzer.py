@@ -1,10 +1,17 @@
-import os, re, json, time, hashlib, threading, urllib.request, urllib.error
+import base64
+import hashlib
+import json
+import os
+import re
+import threading
+import time
+import urllib.error
+import urllib.request
+from collections import OrderedDict
 from pathlib import Path
 
 PY_DIR = Path(__file__).resolve().parent
 ROOT = PY_DIR.parent
-AI_CACHE_FILE = ROOT / "data" / "ai_cache.json"
-EVAL_LOCK = threading.Lock()
 
 CURATED_FLASH_MODELS = (
     "gemini-3.5-flash-lite",
@@ -15,39 +22,25 @@ CURATED_FLASH_MODELS = (
     "gemini-3.8-flash",
 )
 
-SCENARIOS = [
-    "School Memories: Create a nostalgic song about friendship, classroom memories, and the final days of school.",
-    "The Monsoon Mood: Create a song capturing the romance, freshness, and emotions associated with rainy days.",
-    "Midnight Street Race: High-speed midnight street race through a neon city — fast driving drums, tense minor-key electric guitar riff, high energy.",
-    "Final Boss Battle: Intense fast tempo showdown in an underground arena — dark dramatic minor chords, heavy punchy percussion.",
-]
-
-SCENARIO_RULES = {
-    "school": (
-        "SCENARIO REQUIREMENTS (School Memories): Must evoke nostalgia, friendship, classroom/campus memories, growing up, and farewell emotion. "
-        "Expected musical style: warm acoustic guitar, piano, indie pop/folk, heartfelt vocals or nostalgic melody at a gentle-to-moderate tempo. "
-        "PENALTY RULE: If the song is dark cyberpunk, heavy metal, aggressive action/combat, or unrelated to school/friendship/nostalgia, score scenario_relevance between 4 and 10 out of 30."
-    ),
-    "monsoon": (
-        "SCENARIO REQUIREMENTS (The Monsoon Mood): Must evoke rain, monsoon freshness, romance, petrichor, and emotional warmth. "
-        "Expected musical style: lush, smooth, flowing melody (acoustic guitar, piano, flute, strings, soft lo-fi/acoustic percussion, romantic vocals). "
-        "PENALTY RULE: If the song is fast aggressive rock, harsh synth/industrial, battle music, or unrelated to rain/romance/monsoon mood, score scenario_relevance between 4 and 10 out of 30."
-    ),
-    "race": (
-        "SCENARIO REQUIREMENTS (Midnight Street Race): Must evoke high-speed night racing through a neon city, adrenaline, velocity, and tension. "
-        "Expected musical style: fast driving drums (120-160+ BPM), tense minor-key electric guitar riff or synthwave/electro-rock bassline, non-stop kinetic energy. "
-        "PENALTY RULE: If the song is a slow acoustic ballad, soft lullaby, gentle rain song, or low-energy track, score scenario_relevance between 4 and 10 out of 30."
-    ),
-    "boss": (
-        "SCENARIO REQUIREMENTS (Final Boss Battle): Must evoke an intense, high-stakes climactic arena showdown, danger, and dramatic power. "
-        "Expected musical style: fast/intense tempo, dark dramatic minor or diminished chords, heavy punchy war drums/percussion, aggressive rock/metal/orchestral energy. "
-        "PENALTY RULE: If the song is cheerful carefree pop, soft lo-fi cafe music, or a gentle romantic acoustic song, score scenario_relevance between 4 and 10 out of 30."
-    ),
+AUDIO_MIME_TYPES = {
+    ".mp3": "audio/mp3",
+    ".wav": "audio/wav",
+    ".m4a": "audio/mp4",
+    ".mp4": "audio/mp4",
+    ".ogg": "audio/ogg",
+    ".flac": "audio/flac",
+    ".aac": "audio/aac",
+    ".webm": "audio/webm",
 }
 
+CACHE_LOCK = threading.Lock()
+_EVAL_CACHE: OrderedDict[str, dict] = OrderedDict()
+MAX_CACHE_ENTRIES = 128
 
-def _get_api_keys() -> list:
-    env_vals = {}
+
+def _get_api_keys() -> list[str]:
+    """Load Gemini API keys from .env files or process environment."""
+    env_vals: dict[str, str] = {}
     for env_path in (PY_DIR / ".env", ROOT / ".env"):
         if env_path.exists():
             for line in env_path.read_text(encoding="utf-8").splitlines():
@@ -74,34 +67,7 @@ def _get_api_keys() -> list:
     return [k.strip() for k in raw.split(",") if k.strip() and "your_actual" not in k and "PASTE_" not in k]
 
 
-def get_scenario_key(text: str) -> str:
-    t = text.lower()
-    if "school" in t or "memories" in t:
-        return "school"
-    if "monsoon" in t or "rain" in t:
-        return "monsoon"
-    if "race" in t or "street" in t:
-        return "race"
-    return "boss"
-
-
-def _read_cache() -> dict:
-    if AI_CACHE_FILE.exists():
-        try:
-            return json.loads(AI_CACHE_FILE.read_text(encoding="utf-8"))
-        except Exception:
-            pass
-    return {}
-
-
-def _write_cache(cache: dict) -> None:
-    AI_CACHE_FILE.parent.mkdir(parents=True, exist_ok=True)
-    tmp = AI_CACHE_FILE.with_suffix(".tmp")
-    tmp.write_text(json.dumps(cache, indent=2), encoding="utf-8")
-    tmp.replace(AI_CACHE_FILE)
-
-
-def _clamp(val, lo, hi) -> float:
+def _clamp(val, lo: float, hi: float) -> float:
     try:
         return max(lo, min(hi, float(val)))
     except Exception:
@@ -123,9 +89,9 @@ def _extract_scores_json(body: dict) -> dict:
     return data
 
 
-def _gemini_post(model_name: str, api_key: str, prompt_text: str, timeout: int = 22) -> dict:
+def _gemini_post(model_name: str, api_key: str, parts: list[dict], timeout: int = 60) -> dict:
     payload = json.dumps({
-        "contents": [{"parts": [{"text": prompt_text}]}],
+        "contents": [{"parts": parts}],
         "generationConfig": {"responseMimeType": "application/json", "temperature": 0.15},
     }).encode("utf-8")
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent?key={api_key}"
@@ -135,17 +101,18 @@ def _gemini_post(model_name: str, api_key: str, prompt_text: str, timeout: int =
 
 
 def probe_gemini_health(check_live: bool = False) -> dict:
+    """Report whether Gemini API keys are configured and optionally test a live request."""
     keys = _get_api_keys()
-    info = {"keys_configured": len(keys), "ok": len(keys) > 0}
+    info: dict = {"keys_configured": len(keys), "ok": len(keys) > 0}
     if not keys or not check_live:
         if not keys:
-            info["error"] = "No GEMINI_API_KEY configured in python/.env"
+            info["error"] = "No GEMINI_API_KEY configured."
         return info
 
     for key_idx, api_key in enumerate(keys, 1):
         for model_name in CURATED_FLASH_MODELS[:4]:
             try:
-                _gemini_post(model_name, api_key, 'Return JSON: {"ok": true}', timeout=10)
+                _gemini_post(model_name, api_key, [{"text": 'Return JSON: {"ok": true}'}], timeout=10)
                 info.update({"ok": True, "working_model": model_name, "working_key_index": key_idx})
                 return info
             except Exception as e:
@@ -154,103 +121,140 @@ def probe_gemini_health(check_live: bool = False) -> dict:
     return info
 
 
-def evaluate_track(file_path: str, scenario_text: str) -> dict:
-    keys = _get_api_keys()
-    if not keys:
-        raise RuntimeError("No GEMINI_API_KEY found in .env file.")
-
-    p = Path(file_path)
-    try:
-        meta = json.loads(p.read_text(encoding="utf-8"))
-    except Exception as e:
-        raise RuntimeError(f"Track metadata file is unreadable: {e}")
-    file_hash = hashlib.sha256(p.read_bytes()).hexdigest()[:16]
-    skey = get_scenario_key(scenario_text)
-    cache_key = f"v4_{file_hash}_{skey}"
-
-    cache = _read_cache()
-    if cache_key in cache and cache[cache_key].get("scores", {}).get("total", 0) > 0:
-        print(f"[GEMINI CACHE HIT] {p.name} ({skey})")
-        return cache[cache_key]
-
-    prompt = (
-        f'You are a strict, expert music competition judge. Never return 0 for all fields.\n'
-        f'Assigned Scenario: "{scenario_text}"\n'
-        f'{SCENARIO_RULES[skey]}\n\n'
-        f'SCORING CALIBRATION ANCHORS:\n'
-        f'- 82 to 96: Exceptional match — nails the exact scenario theme, lyrics/story, mood, tempo, and instrumentation.\n'
-        f'- 62 to 81: Good match — fits the general mood or theme, though some musical or lyrical elements are generic.\n'
-        f'- 40 to 61: Weak/Partial fit — only loosely connected to the scenario.\n'
-        f'- 18 to 39: Mismatched — wrong genre, wrong mood, or unrelated theme/lyrics for this scenario.\n\n'
-        f'First write a 1-sentence "critique", then assign exact decimal scores:\n'
-        f'1. scenario_relevance (4.0 to 30.0)\n'
-        f'2. creativity (4.0 to 25.0)\n'
-        f'3. lyrics_storytelling (4.0 to 20.0)\n'
-        f'4. composition (4.0 to 15.0)\n'
-        f'5. impact (2.0 to 10.0)\n\n'
-        f'Return ONLY valid JSON:\n'
-        f'{{"critique": "...", "specs": "Detected Genre/Mood | ~BPM", "scenario_relevance": 22.5, "creativity": 19.0, "lyrics_storytelling": 15.5, "composition": 12.0, "impact": 7.5}}\n\n'
-        f'--- SUBMITTED SUNO TRACK DATA ---\n'
-        f'Song Title: {meta.get("title")}\n'
-        f'Musical Style & Instrumentation Tags: {meta.get("style_tags")}\n'
-        f'Page Description: {meta.get("description")}\n'
-        f'Song Lyrics / Structure:\n{meta.get("lyrics") or "(Evaluate based on title, style tags, and musical description above)"}'
+def _build_eval_prompt(scenario_text: str, filename: str) -> str:
+    return (
+        "You are a strict, expert music judge evaluating an uploaded audio track against a user-defined scenario.\n"
+        f'USER SCENARIO / BRIEF:\n"{scenario_text}"\n\n'
+        f'Uploaded Filename (for reference only, judge the actual audio): "{filename}"\n\n'
+        "INSTRUCTIONS:\n"
+        "Listen carefully to the uploaded audio: its tempo, rhythm, energy, instrumentation, chord progression, "
+        "mood, production polish, vocal delivery, and lyrics (if present; if instrumental, judge thematic storytelling "
+        "and atmosphere).\n"
+        "Evaluate strictly how well the music matches the USER SCENARIO above. If the genre, tempo, mood, or theme "
+        "clashes with the scenario, penalize scenario_relevance heavily (between 1.0 and 10.0 out of 30.0).\n\n"
+        "SCORING CALIBRATION ANCHORS (total out of 100):\n"
+        "- 82 to 96: Exceptional match — nails the scenario mood, pacing, instrumentation, and theme.\n"
+        "- 64 to 81: Strong match — fits the scenario well, with minor generic or uneven elements.\n"
+        "- 45 to 63: Moderate/Partial fit — loosely aligned or mixed mood/tempo match.\n"
+        "- 15 to 44: Weak/Mismatched — wrong energy, mood, genre, or theme for the requested scenario.\n\n"
+        'Write a concise, specific 1-2 sentence "critique" citing concrete musical/lyrical details from the audio '
+        "and explaining how well it fits the scenario. Also provide 2 short actionable improvement tips in \"tips\" "
+        "(concrete tweaks to instrumentation, tempo, mix, or lyrics that would raise its match to this scenario). "
+        "Then assign decimal scores:\n"
+        "1. scenario_relevance (1.0 to 30.0): Direct fit to the user scenario's mood, energy, setting, and theme.\n"
+        "2. creativity (2.0 to 25.0): Distinctiveness, hook memorability, and musical originality.\n"
+        "3. lyrics_storytelling (2.0 to 20.0): Lyrical relevance/imagery or instrumental emotional narrative.\n"
+        "4. composition (2.0 to 15.0): Cohesion of melody, harmony, rhythm, and arrangement.\n"
+        "5. impact (1.0 to 10.0): Emotional resonance and production punch.\n\n"
+        "Return ONLY valid JSON:\n"
+        '{"critique": "...", "tips": ["...", "..."], "specs": "Detected Genre/Mood | ~BPM", '
+        '"scenario_relevance": 22.5, "creativity": 19.0, "lyrics_storytelling": 15.5, "composition": 12.0, "impact": 7.5}'
     )
 
-    last_err = "Unknown Gemini API error"
-    with EVAL_LOCK:
-        bad_keys = set()
-        for model_name in CURATED_FLASH_MODELS:
-            for api_key in keys:
-                if api_key in bad_keys:
-                    continue
-                try:
-                    data = _gemini_post(model_name, api_key, prompt)
-                    s_rel = _clamp(data.get("scenario_relevance") or data.get("scenario") or 16.0, 2.0, 30.0)
-                    s_cre = _clamp(data.get("creativity") or data.get("originality") or 14.0, 2.0, 25.0)
-                    s_lyr = _clamp(data.get("lyrics_storytelling") or data.get("lyrics") or 11.0, 2.0, 20.0)
-                    s_com = _clamp(data.get("composition") or data.get("musicality") or 9.0, 2.0, 15.0)
-                    s_imp = _clamp(data.get("impact") or data.get("overall_impact") or 5.5, 1.0, 10.0)
-                    total = round(s_rel + s_cre + s_lyr + s_com + s_imp, 2)
-                    cat = "Top Contender" if total >= 78 else ("Strong Fit" if total >= 64 else ("Moderate Fit" if total >= 50 else "Weak Fit"))
 
-                    result = {
-                        "category": cat,
-                        "specs": str(data.get("specs") or "AI Evaluated"),
-                        "scores": {
-                            "scenario": round((s_rel / 30.0) * 100.0, 1),
-                            "musicality": round(((s_cre + s_lyr) / 45.0) * 100.0, 1),
-                            "production": round(((s_com + s_imp) / 25.0) * 100.0, 1),
-                            "raw_total": total,
-                            "total": total,
+def _metric(score: float, max_val: float) -> dict:
+    s = round(score, 1)
+    return {"score": s, "max": max_val, "pct": round((score / max_val) * 100.0, 1)}
+
+
+def _normalize_tips(raw_tips) -> list[str]:
+    if isinstance(raw_tips, str):
+        raw_tips = [raw_tips]
+    if not isinstance(raw_tips, list):
+        return []
+    return [str(t).strip() for t in raw_tips if str(t).strip()][:3]
+
+
+def evaluate_audio(audio_bytes: bytes, ext: str, scenario_text: str, filename: str = "track.mp3") -> dict:
+    """Evaluate uploaded audio bytes against a custom scenario using Gemini."""
+    keys = _get_api_keys()
+    if not keys:
+        raise RuntimeError("No GEMINI_API_KEY configured on the server.")
+
+    clean_scenario = re.sub(r"\s+", " ", scenario_text.strip())
+    if not clean_scenario:
+        raise ValueError("Please enter a scenario for the AI judge.")
+
+    mime_type = AUDIO_MIME_TYPES.get(ext.lower(), "audio/mp3")
+    audio_hash = hashlib.sha256(audio_bytes).hexdigest()[:16]
+    scenario_hash = hashlib.sha256(clean_scenario.lower().encode("utf-8")).hexdigest()[:16]
+    cache_key = f"v6_{audio_hash}_{scenario_hash}"
+
+    with CACHE_LOCK:
+        cached = _EVAL_CACHE.get(cache_key)
+        if cached is not None:
+            _EVAL_CACHE.move_to_end(cache_key)
+            return cached
+
+    parts = [
+        {"inline_data": {"mime_type": mime_type, "data": base64.b64encode(audio_bytes).decode("ascii")}},
+        {"text": _build_eval_prompt(clean_scenario, filename)},
+    ]
+
+    last_err = "Unknown Gemini API error"
+    bad_keys: set[str] = set()
+    for model_name in CURATED_FLASH_MODELS:
+        for api_key in keys:
+            if api_key in bad_keys:
+                continue
+            try:
+                data = _gemini_post(model_name, api_key, parts, timeout=60)
+                s_rel = _clamp(data.get("scenario_relevance") or data.get("scenario") or 15.0, 1.0, 30.0)
+                s_cre = _clamp(data.get("creativity") or data.get("originality") or 13.0, 2.0, 25.0)
+                s_lyr = _clamp(data.get("lyrics_storytelling") or data.get("lyrics") or 10.0, 2.0, 20.0)
+                s_com = _clamp(data.get("composition") or data.get("musicality") or 8.0, 2.0, 15.0)
+                s_imp = _clamp(data.get("impact") or data.get("overall_impact") or 5.0, 1.0, 10.0)
+
+                total = round(s_rel + s_cre + s_lyr + s_com + s_imp, 1)
+                cat = (
+                    "Top Contender" if total >= 78
+                    else "Strong Fit" if total >= 64
+                    else "Moderate Fit" if total >= 50
+                    else "Weak Fit"
+                )
+                result = {
+                    "category": cat,
+                    "specs": str(data.get("specs") or "AI Evaluated"),
+                    "critique": str(data.get("critique") or "").strip(),
+                    "tips": _normalize_tips(data.get("tips")),
+                    "scores": {
+                        "scenario": round((s_rel / 30.0) * 100.0, 1),
+                        "musicality": round(((s_cre + s_lyr) / 45.0) * 100.0, 1),
+                        "production": round(((s_com + s_imp) / 25.0) * 100.0, 1),
+                        "total": total,
+                        "breakdown": {
+                            "scenario_fit": _metric(s_rel, 30),
+                            "creativity": _metric(s_cre, 25),
+                            "storytelling": _metric(s_lyr, 20),
+                            "composition": _metric(s_com, 15),
+                            "impact": _metric(s_imp, 10),
                         },
-                    }
-                    cache[cache_key] = result
-                    _write_cache(cache)
-                    print(f"[GEMINI AI:{model_name}] {p.name} ({skey.upper()}) => TOTAL={total}/100")
-                    return result
-                except urllib.error.HTTPError as he:
-                    err_body = he.read().decode("utf-8", errors="ignore")
-                    last_err = f"HTTP {he.code} ({model_name}): {err_body[:240]}"
-                    print(f"[GEMINI ERROR] {last_err}")
-                    if he.code == 404:
-                        break
-                    if he.code in (401, 403) or "API_KEY_INVALID" in err_body:
-                        bad_keys.add(api_key)
-                        continue
-                    time.sleep(0.35)
-                except Exception as e:
-                    last_err = f"{model_name}: {e}"
-                    print(f"[GEMINI ERROR] {last_err}")
-                    time.sleep(0.35)
+                    },
+                }
+                with CACHE_LOCK:
+                    _EVAL_CACHE[cache_key] = result
+                    _EVAL_CACHE.move_to_end(cache_key)
+                    if len(_EVAL_CACHE) > MAX_CACHE_ENTRIES:
+                        _EVAL_CACHE.popitem(last=False)
+                print(f"[GEMINI AI:{model_name}] {filename} => TOTAL={total}/100")
+                return result
+            except urllib.error.HTTPError as he:
+                err_body = he.read().decode("utf-8", errors="ignore")
+                last_err = f"HTTP {he.code} ({model_name}): {err_body[:240]}"
+                print(f"[GEMINI ERROR] {last_err}")
+                if he.code == 404:
+                    break
+                if he.code in (401, 403) or "API_KEY_INVALID" in err_body:
+                    bad_keys.add(api_key)
+                    continue
+                if he.code == 400 and any(
+                    msg in err_body for msg in ("Unable to process input", "media data is empty", "audio data is empty", "Request payload size exceeds")
+                ):
+                    raise RuntimeError("Could not process this audio file. Try a standard .mp3, .wav, or .m4a under 14 MB.")
+                time.sleep(0.35)
+            except Exception as e:
+                last_err = f"{model_name}: {e}"
+                print(f"[GEMINI ERROR] {last_err}")
+                time.sleep(0.35)
 
     raise RuntimeError(f"Gemini AI evaluation failed: {last_err}")
-
-
-def compare_submissions(subs: list) -> list:
-    for s in subs:
-        tot = round(float(s["scores"].get("raw_total", s["scores"]["total"])), 2)
-        s["scores"]["total"] = tot
-        s["category"] = "Top Contender" if tot >= 78 else ("Strong Fit" if tot >= 64 else ("Moderate Fit" if tot >= 50 else "Weak Fit"))
-    subs.sort(key=lambda x: (-x["scores"]["total"], -x["scores"].get("scenario", 0), x.get("time", 0)))
-    return subs

@@ -3,51 +3,99 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Submit Track</title>
-  <link rel="icon" href="data:," />
+  <title>Sonexa — AI Song Judge</title>
+  <meta name="description" content="Upload any song, describe your creative scenario, and get instant AI musical judging, 5-metric breakdown scores, and actionable feedback." />
+  <meta name="theme-color" content="#04060a" />
+  <meta property="og:title" content="Sonexa — AI Song Judge" />
+  <meta property="og:description" content="Upload a song and define any scenario. Get instant AI scoring across scenario fit, creativity, storytelling, composition, and impact." />
+  <meta property="og:type" content="website" />
+  <meta name="twitter:card" content="summary" />
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Exo+2:wght@400;500;600;700&family=Orbitron:wght@500;600;700;800&family=Oxanium:wght@500;600;700&display=swap" />
-  <link rel="stylesheet" href="/style.css?v=23" />
+  <link rel="stylesheet" href="/style.css?v=30" />
 </head>
 <body>
-  <video class="bg-video" autoplay loop muted playsinline>
+  <video id="mainBgVideo" class="bg-video" autoplay loop muted playsinline preload="auto">
     <source src="/bg1.mp4" type="video/mp4" />
   </video>
   <div class="bg-overlay"></div>
 
-  <div class="narrow">
-    <header>
-      <div><h1>Songs Submissions</h1></div>
-    </header>
-
-    <div class="panel">
-      <div class="draw-header">
-        <h2 style="margin:0;">Scenario</h2>
-        <span id="drawStatus" class="draw-status live">LOCKED</span>
-      </div>
-
-      <div id="drawWindow" class="draw-window">
-        <div id="scenario" class="reel-text">Loading...</div>
-      </div>
+  <div id="introScreen" class="intro-screen">
+    <video id="launchBgVideo" class="bg-video" autoplay loop muted playsinline preload="auto">
+      <source src="/bg2.mp4" type="video/mp4" />
+    </video>
+    <div class="bg-overlay"></div>
+    <div class="intro-card">
+      <div class="intro-title">Sonexa</div>
+      <button type="button" id="startBtn" class="start-btn">Let's Start</button>
     </div>
-
-    <div class="panel">
-      <h2>Submission</h2>
-      <form id="form">
-        <label>Team Name</label>
-        <input type="text" name="team_name" placeholder="Enter team name" required />
-
-        <label>Suno AI Song Link</label>
-        <input type="text" name="suno_url" placeholder="https://suno.com/s/... or https://suno.com/song/..." required />
-
-        <button type="submit" id="btn" style="width:100%; margin-top:18px;">Submit Track</button>
-      </form>
-    </div>
-
-    <div id="result" class="panel" style="display:none;"></div>
   </div>
 
-  <script src="/js/index.js?v=16"></script>
+  <main id="mainApp" class="narrow" style="display:none;">
+    <header>
+      <button type="button" id="brandBtn" class="brand-btn" title="Back to launch screen">
+        <h1>Sonexa</h1>
+      </button>
+    </header>
+
+    <section class="panel">
+      <form id="form" novalidate>
+        <label for="scenarioInput">Scenario</label>
+        <textarea
+          id="scenarioInput"
+          name="scenario"
+          rows="3"
+          maxlength="1000"
+          placeholder="Describe the scene, mood, style, or story you want the song judged against..."
+          required
+        ></textarea>
+
+        <div class="preset-row" aria-label="Example scenarios">
+          <span class="preset-label">Try an example:</span>
+          <button type="button" class="preset-chip" data-scenario="Midnight Street Race">Midnight Street Race</button>
+          <button type="button" class="preset-chip" data-scenario="Monsoon Mood">Monsoon Mood</button>
+          <button type="button" class="preset-chip" data-scenario="Christmas">Christmas</button>
+          <button type="button" class="preset-chip" data-scenario="School Memories">School Memories</button>
+        </div>
+
+        <label for="audioInput">Upload Song</label>
+        <div id="dropZone" class="upload-zone">
+          <input
+            id="audioInput"
+            type="file"
+            name="audio_file"
+            accept=".mp3,.wav,.m4a,.mp4,.ogg,.flac,.aac,.webm,audio/*"
+            required
+          />
+          <div id="fileMeta" class="file-meta muted">MP3, WAV, M4A, OGG, FLAC, AAC, or WebM &bull; max 14 MB</div>
+        </div>
+
+        <audio id="previewAudio" controls preload="metadata" style="display:none;"></audio>
+
+        <div id="uploadProgressWrap" class="progress-wrap" style="display:none;">
+          <div class="progress-track">
+            <div id="uploadProgressFill" class="progress-fill"></div>
+          </div>
+          <div id="uploadProgressText" class="progress-text mono muted">Uploading...</div>
+        </div>
+
+        <div id="errorBox" class="error-banner" role="alert" style="display:none;"></div>
+
+        <button type="submit" id="btn" style="width:100%; margin-top:18px;">Judge Track</button>
+      </form>
+    </section>
+
+    <section id="result" class="panel" style="display:none;"></section>
+
+    <section id="historySection" class="panel history-panel" style="display:none;"></section>
+
+    <footer class="site-footer muted">
+      Audio is processed in memory for evaluation and never stored on our servers.
+    </footer>
+  </main>
+
+  <script src="/js/index.js?v=20"></script>
 </body>
 </html>
