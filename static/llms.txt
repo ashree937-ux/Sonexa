@@ -1,0 +1,36 @@
+# Sonexa
+
+> Sonexa is a stateless single-page AI song judge at https://www.sonexa.space/ that evaluates uploaded audio tracks against any user-defined creative scenario using Google Gemini.
+
+Sonexa lets users describe a scene, mood, instrumentation brief, or story (3 to 1,000 characters) or pick a built-in example preset (`Midnight Street Race`, `Monsoon Mood`, `Christmas`, `School Memories`), upload an audio track, preview it in the browser, and receive an AI evaluation out of 100.
+
+Evaluation criteria (5-metric rubric, total `/100`):
+- **Scenario Fit** (`/30`): Direct alignment with the scenario's mood, energy, setting, and theme.
+- **Creativity** (`/25`): Distinctiveness, hook memorability, and musical originality.
+- **Storytelling** (`/20`): Lyrical relevance and imagery, or instrumental emotional narrative.
+- **Composition** (`/15`): Cohesion of melody, harmony, rhythm, and arrangement.
+- **Impact** (`/10`): Emotional resonance and production punch.
+
+Fit badges assigned by total score:
+- `Top Contender`: 78–100
+- `Strong Fit`: 64–77.9
+- `Moderate Fit`: 50–63.9
+- `Weak Fit`: below 50
+
+Each evaluation returns the overall score, fit badge, detected genre/mood and approximate BPM, a concise 1–2 sentence AI critique, up to 3 actionable improvement tips, and a shareable **Copy Result** summary.
+
+Input limits, privacy, and API behavior:
+- Supported audio formats: `.aac`, `.flac`, `.m4a`, `.mp3`, `.mp4`, `.ogg`, `.wav`, and `.webm` (maximum `14 MB`, validated by extension and audio header bytes).
+- Audio is processed strictly in memory for evaluation and is never saved to disk on the server.
+- Repeat identical evaluations (same audio hash and normalized scenario) may be served from a bounded in-memory LRU cache (`128` entries).
+- The scenario draft, latest result, and last `5` checks are stored only in the user's browser via `localStorage` (`sonexa_scenario`, `sonexa_last_result`, `sonexa_history`) and can be cleared at any time.
+- Evaluations are submitted via `POST /api/evaluate` (`multipart/form-data` with `scenario` and `audio_file`), protected by sliding-window per-IP rate limiting (default `6` requests/minute and `40` requests/day). Service status is exposed at `GET /api/health`.
+
+## Pages
+
+- [Sonexa — AI Song Judge](https://www.sonexa.space/): Main single-page web application for uploading audio tracks and receiving AI scenario-fit judging.
+
+## Optional
+
+- [Sitemap](https://www.sonexa.space/sitemap.xml): XML sitemap listing the canonical URL for Sonexa.
+- [Robots.txt](https://www.sonexa.space/robots.txt): Crawler directives and sitemap location.
